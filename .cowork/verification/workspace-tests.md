@@ -1,6 +1,15 @@
 # 全工作區檢查結果
 
-## 2026-12-07（curve25519-dalek 5.1.0，分支 `main`，基於 `HEAD~`，接在 sha2 0.11.3 之後）
+## 2026-12-07（serde_json 1.0.157，分支 `main`，基於 `b436bfc`）
+
+- `cargo deny` 回報新公告 RUSTSEC-2026-0649（RawValue 從 Map 反序列化跳過 JSON 驗證）與 RUSTSEC-2026-0650（解析不受信任輸入可能造成堆疊溢位），修正版為 serde_json 1.0.157。只做鎖檔升級（`cargo update -p serde_json --precise 1.0.157`），沒有改 `Cargo.toml`。
+- `cargo update` 連帶把 bindgen 的 `syn 3.0.9` 換成 `syn 2.0.119`，已手動改回；最終鎖檔差異只有 serde_json 的 version 與 checksum（2 行新增、2 行刪除）。`cargo metadata --locked` 通過。
+- 已用 `scripts/licenses.ps1` 重新產生授權清單。
+- `cargo fmt`、`cargo clippy`（`-D warnings`）通過；`cargo test --locked --workspace` 全部通過（22、37、72、33 項）。
+- `cargo deny --locked check`：`advisories ok, bans ok, licenses ok, sources ok`。另有 pin-project-lite 0.2.17 被標為 yanked 的警告（只是警告，不使 deny 失敗），尚未處理。
+- 未驗證：serde_json 用於設定檔與 UI 設定的讀寫，沒有在 app 內實際操作。
+
+## 2026-12-07（curve25519-dalek 5.1.0，分支 `main`，基於 `0789a01`，接在 sha2 0.11.3 之後）
 
 - 套用 sha2 PR 後 `cargo deny` 回報新公告 RUSTSEC-2026-0620（curve25519-dalek ≤ 5.0.0 的 AVX-512 後端純量乘法錯誤），修正版為 5.1.0。只做鎖檔升級（`cargo update -p curve25519-dalek --precise 5.1.0`），沒有改 `Cargo.toml`。
 - `cargo update` 連帶把 tempfile 的 `getrandom 0.4.3` 換成 `0.3.4`，已手動改回；最終鎖檔差異只有 curve25519-dalek 的 version 與 checksum（2 行新增、2 行刪除）。`cargo metadata --locked` 通過。
