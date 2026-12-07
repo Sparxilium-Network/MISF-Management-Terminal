@@ -1,5 +1,15 @@
 # 全工作區檢查結果
 
+## 2026-12-07（sha2 0.11.3，分支 `main`，基於 `2ac7de6`）
+
+- 套用 Dependabot PR #14（`rust-compatible` 群組，只有 sha2 0.11.1 → 0.11.3 的相容升級，只改 `Cargo.lock`、沒有改 `Cargo.toml`）。上游更新內容為修正 aarch64／RISC-V／32 位元 x86 後端，本專案的 x86_64 Windows 不受影響。
+- 本機鎖檔與 PR 基底沒有差異，直接取用 PR 的 `Cargo.lock`（`git checkout refs/pr-tmp -- Cargo.lock`），沒有跑 `cargo update`，也沒有需要手動改回的改動。鎖檔差異 13 行新增、13 行刪除：sha2 version 與 checksum，加上 12 處依賴它的 `sha2 0.11.1` 改為 `sha2 0.11.3`；`cargo metadata --locked` 通過。
+- 已用 `scripts/licenses.ps1` 重新產生 `licenses/THIRD_PARTY_LICENSES.html` 與 `THIRD_PARTY_LICENSES.lock-sha256`。
+- `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` 通過。
+- `cargo test --locked --workspace` 全部通過（22、37、72、33 項；sshtest 的 Docker 測試依規定忽略）。
+- `cargo deny --locked check`：`advisories FAILED, bans ok, licenses ok, sources ok`。失敗原因與 sha2 無關，是新公告 RUSTSEC-2026-0620（curve25519-dalek 5.0.0 的 AVX-512 後端），已有修正版 5.1.0，在下一個 commit 處理。
+- 未驗證：sha2 只是雜湊實作的修正版更新，沒有在 app 內實際操作（SSH 連線、LUKSbox／FIDO2 解鎖）。
+
 ## 2026-11-27（anyhow 1.0.105，分支 `main`，基於 `9947cb9`）
 
 - 在本機套用 Dependabot PR #13（`rust-compatible` 群組，只有 anyhow 1.0.104 → 1.0.105 的修補版升級，只改 `Cargo.lock`、沒有改 `Cargo.toml`）。
