@@ -1,5 +1,14 @@
 # 全工作區檢查結果
 
+## 2026-12-07（curve25519-dalek 5.1.0，分支 `main`，基於 `HEAD~`，接在 sha2 0.11.3 之後）
+
+- 套用 sha2 PR 後 `cargo deny` 回報新公告 RUSTSEC-2026-0620（curve25519-dalek ≤ 5.0.0 的 AVX-512 後端純量乘法錯誤），修正版為 5.1.0。只做鎖檔升級（`cargo update -p curve25519-dalek --precise 5.1.0`），沒有改 `Cargo.toml`。
+- `cargo update` 連帶把 tempfile 的 `getrandom 0.4.3` 換成 `0.3.4`，已手動改回；最終鎖檔差異只有 curve25519-dalek 的 version 與 checksum（2 行新增、2 行刪除）。`cargo metadata --locked` 通過。
+- 已用 `scripts/licenses.ps1` 重新產生授權清單。
+- `cargo fmt`、`cargo clippy`（`-D warnings`）通過；`cargo test --locked --workspace` 全部通過（22、37、72、33 項）。
+- `cargo deny --locked check`：仍為 `advisories FAILED`，剩下 RUSTSEC-2026-0649／0650（serde_json 1.0.154，修正版 1.0.157），在下一個 commit 處理。
+- 未驗證：curve25519-dalek 用於 russh／ed25519-dalek 的簽章，沒有實際連線真實主機驗證；本專案以標準 x86_64 建置，不啟用 AVX-512 後端。
+
 ## 2026-12-07（sha2 0.11.3，分支 `main`，基於 `2ac7de6`）
 
 - 套用 Dependabot PR #14（`rust-compatible` 群組，只有 sha2 0.11.1 → 0.11.3 的相容升級，只改 `Cargo.lock`、沒有改 `Cargo.toml`）。上游更新內容為修正 aarch64／RISC-V／32 位元 x86 後端，本專案的 x86_64 Windows 不受影響。
