@@ -1,6 +1,6 @@
 # MISF Management Terminal 開發說明
 
-> 最後修改：2026-11-26 ｜ 基於 commit：`3275ecd`
+> 最後修改：2026-12-09 ｜ 基於 commit：`58d4683`
 
 一般使用方式見 [README](../README.md) 與 [使用指南](user-guide.md)。本文件是開發文件的入口，給開發者與維護者，記錄建置、儲存格式、安全設計細節與測試方式。
 
@@ -92,7 +92,7 @@ Linux／macOS 可使用 `cargo run --locked -p misf`，須在對應平台建置�
 
 ## SSH 與套件管理細節
 
-- 使用 russh 自帶 SSH，不呼叫系統 ssh，也不讀取電腦的 SSH config、known_hosts、SSH agent 或系統私鑰。不支援 RSA 私鑰與 RSA 主機金鑰（russh 未啟用 `rsa` 功能）。首次連線先核對並保存 SHA-256 主機指紋，確認前不提交帳密；指紋變更立即阻擋認證。
+- 使用 russh 自帶 SSH，不呼叫系統 ssh，也不讀取電腦的 SSH config、known_hosts、SSH agent 或系統私鑰。不支援 RSA 私鑰與 RSA 主機金鑰（russh 未啟用 `key-rsa` 功能）。首次連線先核對並保存 SHA-256 主機指紋，確認前不提交帳密；指紋變更立即阻擋認證。
 - 系統偵測讀取 `uname` 與 `/etc/os-release`。偵測結果只來自主機本身，編輯主機不能改寫；位址或埠變更時清除。手動指定的套件管理器必須確實存在於主機上，否則在執行任何套件指令前停止。
 - 檢查先更新索引（`apt-get update`／`dnf makecache --refresh`／pacman 的 `checkupdates`／`apk update`），停用動態下載進度。
 - 升級：APT 執行 `apt-get -y upgrade`（`DEBIAN_FRONTEND=noninteractive`、`--force-confold`、`NEEDRESTART_MODE=l`），只升級既有套件；DNF 執行 `-y upgrade`（可能依相依關係安裝或移除套件，新設定檔另存為 `.rpmnew`）；pacman 執行 `pacman -Syu --noconfirm`（新設定檔另存為 `.pacnew`）；apk 執行 `apk upgrade`（新設定檔另存為 `.apk-new`）。索引更新上限 5 分鐘；升級沒有時間上限（逾時切斷連線會讓遠端 sudo／apt 沒人讀輸出而卡住）。任何遠端命令 10 分鐘沒有新輸出會在終端機與狀態列提醒（每再過 10 分鐘再提醒），APT 命令第一次提醒時另以同一條連線的另一個 channel 唯讀讀取程序樹、systemd 工作與 `dpkg --audit` 並列出狀況。

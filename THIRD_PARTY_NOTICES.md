@@ -40,7 +40,7 @@ its ISC and Apache-2.0 texts are included in the generated file.
 
 ## Slint
 
-The user interface is built with [Slint](https://slint.dev) 1.18.1 (the `slint`
+The user interface is built with [Slint](https://slint.dev) 1.19.1 (the `slint`
 and `i-slint-*` crates), copyright SixtyFPS GmbH. Slint is offered under
 GPL-3.0-only, the Slint Royalty-free License 2.0, or the Slint Software License
 3.0; MISF uses it under **GPL-3.0-only**, which section 13 of the GNU AGPL v3
@@ -54,7 +54,7 @@ The interface is drawn with [Skia](https://skia.org), copyright Google Inc.,
 under the BSD 3-Clause license; the full text is in `licenses/Skia/LICENSE`.
 The Skia library is linked from the prebuilt binaries published by the
 [rust-skia](https://github.com/rust-skia/rust-skia) project (`skia-bindings`
-0.153.3, Skia `m153-0.101.2`, built for Windows with the `gl`, `d3d`, JPEG and
+0.157.0, Skia `m157.2`, built for Windows with the `gl`, `d3d`, JPEG and
 PDF features). Skia's color management (skcms) is part of Skia itself.
 
 Those binaries also contain the following third-party libraries that Skia
@@ -63,11 +63,11 @@ are in `licenses/Skia/third_party/`:
 
 | Library | Revision | License | Text |
 | --- | --- | --- | --- |
-| libpng | `d5515b5b8be3` | PNG Reference Library License v2 / libpng | `libpng/LICENSE` |
-| libjpeg-turbo (Chromium) | `e14cbfaa8552` | IJG License, Modified BSD (3-clause), zlib | `libjpeg-turbo/LICENSE.md`, `libjpeg-turbo/README.ijg` |
-| zlib (Chromium) | `646b7f569718` | zlib License | `zlib/LICENSE` |
-| Expat | `6154446fccef` | MIT | `expat/COPYING` |
-| Wuffs | `e3f919ccfe3e` | Apache License 2.0 | `wuffs/LICENSE` |
+| libpng | `3061454d980d` | PNG Reference Library License v2 / libpng | `libpng/LICENSE` |
+| libjpeg-turbo (Chromium) | `640f254ad0fa` | IJG License, Modified BSD (3-clause), zlib | `libjpeg-turbo/LICENSE.md`, `libjpeg-turbo/README.ijg` |
+| zlib (Chromium) | `456ae730017b` | zlib License | `zlib/LICENSE` |
+| Expat | `a70841d9ffa6` | MIT | `expat/COPYING` |
+| Wuffs | `7411f488fe2e` | MIT, Apache License 2.0 | `wuffs/LICENSE` |
 | D3D12 Memory Allocator | `169895d529df` | MIT | `D3D12MemoryAllocator/LICENSE.txt` |
 | Vulkan Memory Allocator (Linux build) | `eb744ea7a2b1` | MIT | `VulkanMemoryAllocator/LICENSE.txt` |
 

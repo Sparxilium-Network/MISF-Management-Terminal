@@ -1,5 +1,15 @@
 # 全工作區檢查結果
 
+## 2026-12-09（依賴全面升級，分支 `dev`，基於 `58d4683`）
+
+- `cargo update`：相容範圍內全部升到最新（約 90 個間接套件，含 getrandom 0.4.4、pin-project-lite 0.2.19，yanked 警告消失）。polling／async-signal 新版引入 windows-sys／windows-link 0.101（只有 Windows API 宣告）；整體重複套件比升級前少（bindgen、foldhash、itertools、nom 等不再重複）。
+- Slint 1.18.1 → 1.19.1（`slint`、`slint-build`、`i-slint-backend-testing`）：授權仍含 GPL-3.0-only；Inter 字型仍只在 wasm／QNX 內嵌；skia-bindings 0.153.3 → 0.157.0（Skia `m157.2`），`LICENSE_SKIA` 未變；依 m157 `DEPS` 重新取得授權全文，zlib（文字更新）與 Wuffs（改為 MIT 與 Apache-2.0 雙授權）已更新，libpng、libjpeg-turbo、Expat 相同，D3D12MA、VMA 修訂未變；`THIRD_PARTY_NOTICES.md` 表格已更新。#13655 上游已關閉，`widgets.slint` 的繞過寫法暫留。`deny.toml` 的 6 個例外仍需要（套件仍在依賴樹中）。
+- russh 0.65.4 → 0.66.1：演算法改為功能開關，啟用 `cipher-aes-cbc`、`cipher-aes-ctr`、`cipher-aes-gcm`、`kex-dh`、`kex-ecdh`、`kex-mlkem`、`key-ecdsa`、`key-encryption`、`hash-sha1` 以維持原範圍，仍不啟用 `key-rsa`（`rsa` 不在鎖檔中）。`Names.cipher` 拆成兩個方向，`ssh.rs` 在兩邊相同時記一個，不同時記「用戶端 / 伺服器」。ssh-encoding 0.4 移除 `Mpint::from_positive_bytes`，`model.rs` 測試改用 `Mpint::from_bytes`（語意相同，回傳 Result）。
+- 未升級：windows 0.62.2 → 0.101.0（Slint 1.19.1 仍用 0.62.2，使用者決定等 Slint 跟上）；LUKSbox 只有 v0.7.x-rc 預發布版，維持 v0.6.1。
+- 已用 `scripts/licenses.ps1` 重新產生授權清單。`cargo fmt`、`cargo clippy`（`-D warnings`）通過；`cargo test --locked --workspace` 全部通過（22、37、72、33 項）。`cargo deny --locked check`：`advisories ok, bans ok, licenses ok, sources ok`。
+- 以 `MISF_FIXTURE` 截圖確認批次頁與設定頁在 Slint 1.19.1 下顯示正常。
+- 未驗證：russh 0.66.1 連線真實主機；Slint 1.19.1 其他畫面與實際滑鼠操作；Linux 版建置（CI 才會跑）。
+
 ## 2026-12-07（serde_json 1.0.157，分支 `main`，基於 `b436bfc`）
 
 - `cargo deny` 回報新公告 RUSTSEC-2026-0649（RawValue 從 Map 反序列化跳過 JSON 驗證）與 RUSTSEC-2026-0650（解析不受信任輸入可能造成堆疊溢位），修正版為 serde_json 1.0.157。只做鎖檔升級（`cargo update -p serde_json --precise 1.0.157`），沒有改 `Cargo.toml`。

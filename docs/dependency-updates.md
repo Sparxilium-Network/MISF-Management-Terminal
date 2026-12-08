@@ -1,6 +1,6 @@
 # 依賴更新與安全公告
 
-> 最後修改：2026-11-24 ｜ 基於 commit：`5755f29`
+> 最後修改：2026-12-09 ｜ 基於 commit：`58d4683`
 
 依賴的實際版本以已提交的 `Cargo.lock` 為準；建置與發布一律使用 `--locked`，不在建置時改變依賴。Dependabot 每日檢查 Actions 與 Cargo 依賴並提出更新 PR，通過驗證及合併後才進入發布。實際更新時的操作步驟見 [更新依賴的步驟](update-dependency.md)；本文件記錄背景與限制。
 
@@ -15,10 +15,16 @@ LUKSbox 最新發布仍為 v0.6.1，主分支也停在既有固定 commit。為�
 
 ## 不支援 RSA
 
-`core/Cargo.toml` 以 `default-features = false, features = ["ring"]` 引用 russh，
-不啟用 `rsa` 功能，`rsa` 套件不在依賴樹中。支援的金鑰為 Ed25519 與 ECDSA
+`core/Cargo.toml` 以 `default-features = false` 引用 russh，不啟用 `key-rsa`（舊名 `rsa`）功能，
+`rsa` 套件不在依賴樹中。支援的金鑰為 Ed25519 與 ECDSA
 （nistp256／nistp384／nistp521）；RSA 私鑰在匯入與連線時都會被拒絕，只提供
 RSA 主機金鑰的伺服器無法連線。
+
+russh 0.66 起，選用演算法改由功能開關控制；`default-features = false` 只剩 Ed25519、
+Curve25519 與 ChaCha20-Poly1305。為維持 0.65 時的演算法範圍，另外啟用
+`cipher-aes-cbc`、`cipher-aes-ctr`、`cipher-aes-gcm`、`kex-dh`、`kex-ecdh`、`kex-mlkem`、
+`key-ecdsa`、`key-encryption`（讀取加密的私鑰）與 `hash-sha1`。0.66 新增的
+`kex-mlkem-nistp`、`key-mldsa` 與選用的 `cipher-3des`、`kex-sntrup`、`key-dsa` 都未啟用。
 
 `rsa` 套件的 Marvin Attack 公告
 [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071) 沒有已修補版本，
@@ -30,7 +36,7 @@ AES／Argon2 等 API 世代，上游容器原始碼維持原樣，沒有改寫�
 
 ## 已知的停止維護公告
 
-以下公告只表示套件不再維護，不是安全漏洞。這些套件都經由 Slint 1.18.1 間接引入，無法由本專案替換，所以在 `deny.toml` 的 `[advisories] ignore` 記為例外，並附原因。Slint 或 winit 升級後，若 `cargo tree --locked -i <套件>` 已找不到該套件，就移除對應的例外。
+以下公告只表示套件不再維護，不是安全漏洞。這些套件都經由 Slint 1.19.1 間接引入，無法由本專案替換，所以在 `deny.toml` 的 `[advisories] ignore` 記為例外，並附原因。Slint 或 winit 升級後，若 `cargo tree --locked -i <套件>` 已找不到該套件，就移除對應的例外。
 
 | 公告 | 套件 | 引入路徑 | 影響範圍 |
 |---|---|---|---|
@@ -40,7 +46,7 @@ AES／Argon2 等 API 世代，上游容器原始碼維持原樣，沒有改寫�
 
 ### chrono（RUSTSEC-2026-0543，暫時忽略）
 
-[RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543) 表示 `chrono` 不再維護，所有版本都受影響，沒有修補版本。它和上表不同：除了 Slint 1.18.1 間接引入，`misf`（`app/Cargo.toml`）與 `misf-core`（`core/Cargo.toml`）也直接使用 `chrono` 處理時間。
+[RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543) 表示 `chrono` 不再維護，所有版本都受影響，沒有修補版本。它和上表不同：除了 Slint 1.19.1 間接引入，`misf`（`app/Cargo.toml`）與 `misf-core`（`core/Cargo.toml`）也直接使用 `chrono` 處理時間。
 
 擁有者於 2026-11-18 決定在 `deny.toml` 暫時忽略這則公告，等待 `chrono` 正式棄用、生態系出現明確的替代方案後再處理。這只是暫時例外，不是長期接受：
 

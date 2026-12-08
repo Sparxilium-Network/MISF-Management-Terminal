@@ -60,7 +60,14 @@ impl client::Handler for Verifier {
         details.server_version = server_version(session.remote_sshid());
         details.kex = names.kex.as_ref().into();
         details.host_key_algorithm = names.key.as_str().into();
-        details.cipher = names.cipher.as_ref().into();
+        // Each direction negotiates its own cipher; show both only when they differ.
+        let (client_cipher, server_cipher) =
+            (names.client_cipher.as_ref(), names.server_cipher.as_ref());
+        details.cipher = if client_cipher == server_cipher {
+            client_cipher.into()
+        } else {
+            format!("{client_cipher} / {server_cipher}")
+        };
         details.client_mac = names.client_mac.as_ref().into();
         details.server_mac = names.server_mac.as_ref().into();
         details.strict_kex = names.strict_kex();

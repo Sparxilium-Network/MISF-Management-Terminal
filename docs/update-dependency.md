@@ -1,6 +1,6 @@
 # 更新依賴的步驟
 
-> 最後修改：2026-11-26 ｜ 基於 commit：`788fea5`
+> 最後修改：2026-12-09 ｜ 基於 commit：`58d4683`
 
 本文件是實際操作清單：收到 Dependabot PR、想手動升級某個套件，或 CI 因安全公告失敗時，照這裡的步驟做。各依賴的背景、上游限制與已知例外見 [依賴更新與安全公告](dependency-updates.md)。
 
@@ -69,7 +69,7 @@ cargo install --locked cargo-about --features cli
 | --- | --- |
 | Slint | 確認授權仍含 GPL-3.0-only；確認 slint-ui/slint#13655 是否已修正，修正後移除 `widgets.slint` 的 `min-height: self.preferred-height`，且 `pages_respond_to_clicks` 仍須通過；用截圖建置檢查各頁版面。 |
 | skia-bindings（Skia） | 更新 `licenses/Skia/LICENSE` 與 `licenses/Skia/third_party/`，並依新版 Skia `DEPS` 更新 `THIRD_PARTY_NOTICES.md`（詳見 [授權清單](dependency-updates.md#授權清單)）。 |
-| russh | 不可啟用 `rsa` 功能；`cargo tree --locked -i rsa` 應找不到套件。實際連線一台主機測試。 |
+| russh | 不可啟用 `key-rsa`（舊名 `rsa`）功能；`cargo tree --locked -i rsa` 應找不到套件。實際連線一台主機測試。 |
 | LUKSbox／FIDO2 副本 | 保留協定測試向量與舊容器解鎖測試，並用實體驗證器測試（見 [Passkey 實體測試](passkey-testing.md)）。 |
 | winit／AccessKit 等 Slint 間接依賴 | 升級後檢查 `deny.toml` 中已知的停止維護例外是否仍需要：`cargo tree --locked -i <套件>` 找不到就移除該例外。 |
 

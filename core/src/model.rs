@@ -362,9 +362,9 @@ mod tests {
         assert_eq!(error, RSA_UNSUPPORTED);
 
         // Fabricated numbers: only the key type matters, the key never signs.
-        let int = |byte: u8| Mpint::from_positive_bytes(&[byte; 256]);
+        let int = |byte: u8| Mpint::from_bytes(&[byte; 256]).unwrap();
         let keypair = RsaKeypair::new(
-            RsaPublicKey::new(Mpint::from_positive_bytes(&[1, 0, 1]), int(0xC1)).unwrap(),
+            RsaPublicKey::new(Mpint::from_bytes(&[1, 0, 1]).unwrap(), int(0xC1)).unwrap(),
             RsaPrivateKey::new(int(0x51), int(0x31), int(0xA1), int(0xB1)).unwrap(),
         )
         .unwrap();
