@@ -135,7 +135,7 @@
 
 - 問題：快照命令自己的 `sh -c` 命令列（含三個標記）出現在 `ps` 清單裡，`split_once` 誤把它當成區段分隔，`dpkg --audit` 區段變成非空，所有 APT 主機都被判為「有套件只設定到一半」而拒絕檢查／升級。
 - 修正：`apt_lock::sections` 改為只在「整行就是標記」的位置切開。
-- 以使用者紀錄檔 `misf-log-20261120-071105.txt` 中四台主機（muti-misc ×2、agent-codex-vm、muti-misc-HeavyLoad）的快照重跑 `diagnose`：皆為 `busy=false`、無佔用者、audit 為空（暫時範例程式，跑完已刪除）。
+- 以使用者紀錄檔 `misf-log-20261120-071105.txt` 中四台主機（測試主機 A ×2、測試主機 B、高負載測試主機 C）的快照重跑 `diagnose`：皆為 `busy=false`、無佔用者、audit 為空（暫時範例程式，跑完已刪除）。
 - `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`：通過。
 - `cargo test --locked --workspace`：全部通過（22、37、72、33 項）。
 - 尚未對真實主機重新連線測試。
@@ -269,7 +269,7 @@
 
 ## 2026-11-18（以含分階段推送的模擬判斷連帶保留，分支 `feat/WYSIWYG-Terminal`，基於 `7678ab9`）
 
-- 使用者以 `../../reference-only-no-leak` 回報數字仍不一致（agent-claude-vm 69／53）。log 顯示 `apt-get -s dist-upgrade` 仍把 16 個 Plasma 套件列為 kept back，沒有列為延後，所以 `3f6ce34`、`7678ab9` 的判斷從未成立。
+- 使用者以參考用紀錄檔回報數字仍不一致（測試主機 D 69／53）。log 顯示 `apt-get -s dist-upgrade` 仍把 16 個 Plasma 套件列為 kept back，沒有列為延後，所以 `3f6ce34`、`7678ab9` 的判斷從未成立。
 - 使用者在該主機另外執行 `apt-get -s -o APT::Get::Always-Include-Phased-Updates=true upgrade`：16 個中有 14 個變成會升級，剩 `plasma-session-wayland`、`plasma-workspace` 仍保留。
 - 改為：`SIMULATE` 仍不會升級某些被保留的套件時，再跑唯讀的 `apt::SIMULATE_PHASED`；它會升級而 `SIMULATE` 不會的，算成分階段延後。檢查與升級共用 `settle_kept`。讀回時以 `transcript::section` 分開兩段模擬（`apt::phased_in_transcript`），`plan` 只取 `SIMULATE` 那段。
 - 用 log 裡的真實檢查輸出加上使用者貼的模擬輸出驗證解析：分階段延後 53 → 67，仍被保留的只剩上述 2 個。

@@ -4,7 +4,8 @@
 /dist/
 /.test-data/
 /.m2/
-/reference-only-no-leak/
+/.reference-only/
+/.cowork-internal/
 *.log
 .daybrake/dangerzone/
 .mcp.json
