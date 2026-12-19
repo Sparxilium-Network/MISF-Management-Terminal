@@ -34,7 +34,7 @@ date. Where a crate offers a choice of licenses (for example `MIT OR Apache-2.0`
 MISF uses it under a license compatible with the GNU AGPL v3, checked by
 `cargo deny check licenses` against `deny.toml`.
 
-SQLite 3.54.1 is compiled in through `libsqlite3-sys` (bundled). SQLite is in
+SQLite 3.55.0 is compiled in through `libsqlite3-sys` (bundled). SQLite is in
 the public domain. `ring` includes code derived from BoringSSL and OpenSSL;
 its ISC and Apache-2.0 texts are included in the generated file.
 

@@ -1,5 +1,14 @@
 # 全工作區檢查結果
 
+## 2026-12-19（依賴更新，分支 `dev`，基於 `07f01f6`）
+
+- 涵蓋 Dependabot PR #19（chrono 0.4.46、serde 1.0.230、tokio 1.54.2、rand 0.10.5）與 #18（rusqlite 0.43 → 0.44）；#15（windows 0.101）依使用者決定維持暫緩，Slint 1.19.1 仍用 windows 0.62.2。
+- 更新前 `cargo deny` 因 RUSTSEC-2026-0662（p521 0.14.0，修正版 0.14.1）失敗，且 serde 1.0.229、ecdsa 0.17.0 等被 yanked；`cargo update` 後 p521 0.14.1、ecdsa 0.17.1，yanked 警告全部消失。
+- `cargo update` 全部升級（約 60 個），含 russh 0.66.2，ssh-key／ssh-encoding／ssh-cipher 由 rc 改為正式版 0.7.0／0.4.2／0.4.0。jni 新版引入 windows-link 0.100（只有 Android 目標使用）。
+- `core/Cargo.toml`：rusqlite 0.44.0（內建 SQLite 3.55.0，`THIRD_PARTY_NOTICES.md` 已更新）、serde 下限 1.0.230。程式沒有自訂 `ToSql`／`FromSql`，不用改程式碼。
+- 已用 `scripts/licenses.ps1` 重新產生授權清單。`cargo fmt`、`cargo clippy`（`-D warnings`）通過；`cargo test --locked --workspace` 全部通過（22、37、72、33 項）。`cargo deny --locked check`：`advisories ok, bans ok, licenses ok, sources ok`。
+- 未驗證：SQLite 3.55.0 開啟既有主機庫與加密映像（測試只用新建的資料庫）；russh 0.66.x 連線真實主機。
+
 ## 2026-12-09（依賴全面升級，分支 `dev`，基於 `58d4683`）
 
 - `cargo update`：相容範圍內全部升到最新（約 90 個間接套件，含 getrandom 0.4.4、pin-project-lite 0.2.19，yanked 警告消失）。polling／async-signal 新版引入 windows-sys／windows-link 0.101（只有 Windows API 宣告）；整體重複套件比升級前少（bindgen、foldhash、itertools、nom 等不再重複）。
