@@ -1,74 +1,76 @@
-# 依賴更新與安全公告
+# Dependency Updates and Security Advisories
 
-> 最後修改：2026-12-09 ｜ 基於 commit：`58d4683`
+> Last modified: 2026-12-19 | Base commit: `8f5d6d6`
 
-依賴的實際版本以已提交的 `Cargo.lock` 為準；建置與發布一律使用 `--locked`，不在建置時改變依賴。Dependabot 每日檢查 Actions 與 Cargo 依賴並提出更新 PR，通過驗證及合併後才進入發布。實際更新時的操作步驟見 [更新依賴的步驟](update-dependency.md)；本文件記錄背景與限制。
+English | [繁體中文](zh-tw/dependency-updates.md)
 
-## LUKSbox 與 FIDO2 相容性副本
+The committed `Cargo.lock` defines the actual dependency versions; builds and releases always use `--locked`, so dependencies never change during a build. Dependabot checks Actions and Cargo dependencies daily and opens update PRs, which reach a release only after they pass verification and are merged. For the steps to follow when actually updating, see [Updating Dependencies](update-dependency.md); this document records the background and limitations.
 
-LUKSbox 最新發布仍為 v0.6.1，主分支也停在既有固定 commit。為了升級其 FIDO2
-使用的 P-256 等依賴，專案加入有來源與修改紀錄的
-[`third_party/LUKSbox/luksbox-fido2`](../third_party/LUKSbox/luksbox-fido2/)。
-這是本機相容性修改，不是上游發布的修正版。容器 core／format／VFS／PQ
-維持原固定來源，沒有變更加密容器或金鑰槽格式。詳見
-[修改紀錄](../third_party/LUKSbox/PATCHES.md)。
+## LUKSbox and the FIDO2 compatibility copy
 
-## 不支援 RSA
+The latest LUKSbox release is still v0.6.1, and its main branch remains at the existing pinned commit. To upgrade
+dependencies such as P-256 used by its FIDO2 code, the project added
+[`third_party/LUKSbox/luksbox-fido2`](../third_party/LUKSbox/luksbox-fido2/), with its source and change history recorded.
+This is a local compatibility modification, not a fixed version released upstream. The container core/format/VFS/PQ
+stay on the original pinned source; the encrypted container and key slot formats are unchanged. See the
+[change log](../third_party/LUKSbox/PATCHES.md) for details.
 
-`core/Cargo.toml` 以 `default-features = false` 引用 russh，不啟用 `key-rsa`（舊名 `rsa`）功能，
-`rsa` 套件不在依賴樹中。支援的金鑰為 Ed25519 與 ECDSA
-（nistp256／nistp384／nistp521）；RSA 私鑰在匯入與連線時都會被拒絕，只提供
-RSA 主機金鑰的伺服器無法連線。
+## No RSA support
 
-russh 0.66 起，選用演算法改由功能開關控制；`default-features = false` 只剩 Ed25519、
-Curve25519 與 ChaCha20-Poly1305。為維持 0.65 時的演算法範圍，另外啟用
-`cipher-aes-cbc`、`cipher-aes-ctr`、`cipher-aes-gcm`、`kex-dh`、`kex-ecdh`、`kex-mlkem`、
-`key-ecdsa`、`key-encryption`（讀取加密的私鑰）與 `hash-sha1`。0.66 新增的
-`kex-mlkem-nistp`、`key-mldsa` 與選用的 `cipher-3des`、`kex-sntrup`、`key-dsa` 都未啟用。
+`core/Cargo.toml` references russh with `default-features = false` and does not enable the `key-rsa` (formerly `rsa`) feature,
+so the `rsa` crate is not in the dependency tree. Supported keys are Ed25519 and ECDSA
+(nistp256/nistp384/nistp521); RSA private keys are rejected both on import and when connecting, and servers that only offer
+an RSA host key cannot be connected to.
 
-`rsa` 套件的 Marvin Attack 公告
-[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071) 沒有已修補版本，
-russh 又精確鎖定其 pre-release 版本。除非上游發布修補且 russh 允許使用，否則不可為了相容性重新啟用。
+Since russh 0.66, optional algorithms are controlled by feature flags; `default-features = false` leaves only Ed25519,
+Curve25519 and ChaCha20-Poly1305. To keep the algorithm coverage of 0.65, the project also enables
+`cipher-aes-cbc`, `cipher-aes-ctr`, `cipher-aes-gcm`, `kex-dh`, `kex-ecdh`, `kex-mlkem`,
+`key-ecdsa`, `key-encryption` (reading encrypted private keys) and `hash-sha1`. The
+`kex-mlkem-nistp` and `key-mldsa` added in 0.66, and the optional `cipher-3des`, `kex-sntrup` and `key-dsa`, are not enabled.
 
-其他受上游限制的例子：`crypto-common 0.1.7` 精確要求
-`generic-array =0.14.7`，不能僅靠 lockfile 更新取代。LUKSbox 容器仍需要它原本的
-AES／Argon2 等 API 世代，上游容器原始碼維持原樣，沒有改寫成另一個密碼實作。
+The Marvin Attack advisory for the `rsa` crate,
+[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071), has no patched version,
+and russh pins its pre-release version exactly. Do not re-enable it for compatibility unless upstream releases a fix and russh allows using it.
 
-## 已知的停止維護公告
+Another example of an upstream constraint: `crypto-common 0.1.7` exactly requires
+`generic-array =0.14.7`, which cannot be replaced by a lockfile update alone. The LUKSbox container still needs the
+AES/Argon2 and other API generations it was built on; the upstream container source is kept as is and has not been rewritten to another cryptographic implementation.
 
-以下公告只表示套件不再維護，不是安全漏洞。這些套件都經由 Slint 1.19.1 間接引入，無法由本專案替換，所以在 `deny.toml` 的 `[advisories] ignore` 記為例外，並附原因。Slint 或 winit 升級後，若 `cargo tree --locked -i <套件>` 已找不到該套件，就移除對應的例外。
+## Known unmaintained advisories
 
-| 公告 | 套件 | 引入路徑 | 影響範圍 |
+The following advisories only mean the crates are no longer maintained; they are not security vulnerabilities. All of these crates are pulled in indirectly by Slint 1.19.1 and cannot be replaced by this project, so they are recorded as exceptions, with reasons, in `[advisories] ignore` in `deny.toml`. After upgrading Slint or winit, if `cargo tree --locked -i <crate>` no longer finds the crate, remove the corresponding exception.
+
+| Advisory | Crate | Pulled in by | Scope |
 |---|---|---|---|
-| RUSTSEC-2026-0441 | `pin-utils` | Slint 的 `spin_on` | 所有平台；建置期與 Skia 繪圖的小工具 |
-| RUSTSEC-2026-0192 | `ttf-parser` | winit → `sctk-adwaita` | 只有 Linux Wayland 的視窗標題列 |
-| RUSTSEC-2026-0371／0370／0372 | `zbus_names`、`zvariant`、`zvariant_derive` | winit → AccessKit → AT-SPI | 只有 Linux 輔助功能；已併入 zbus 6 |
+| RUSTSEC-2026-0441 | `pin-utils` | Slint's `spin_on` | All platforms; a small utility for build time and Skia rendering |
+| RUSTSEC-2026-0192 | `ttf-parser` | winit → `sctk-adwaita` | Only the window title bar on Linux Wayland |
+| RUSTSEC-2026-0371/0370/0372 | `zbus_names`, `zvariant`, `zvariant_derive` | winit → AccessKit → AT-SPI | Only Linux accessibility; merged into zbus 6 |
 
-### chrono（RUSTSEC-2026-0543，暫時忽略）
+### chrono (RUSTSEC-2026-0543, temporarily ignored)
 
-[RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543) 表示 `chrono` 不再維護，所有版本都受影響，沒有修補版本。它和上表不同：除了 Slint 1.19.1 間接引入，`misf`（`app/Cargo.toml`）與 `misf-core`（`core/Cargo.toml`）也直接使用 `chrono` 處理時間。
+[RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543) says `chrono` is no longer maintained; all versions are affected and there is no patched version. It differs from the table above: besides being pulled in indirectly by Slint 1.19.1, `chrono` is also used directly for time handling by `misf` (`app/Cargo.toml`) and `misf-core` (`core/Cargo.toml`).
 
-擁有者於 2026-11-18 決定在 `deny.toml` 暫時忽略這則公告，等待 `chrono` 正式棄用、生態系出現明確的替代方案後再處理。這只是暫時例外，不是長期接受：
+On 2026-11-18 the owner decided to temporarily ignore this advisory in `deny.toml` and deal with it once `chrono` is formally deprecated and the ecosystem has a clear replacement. This is only a temporary exception, not long-term acceptance:
 
-- 只要 Slint 還引入 `chrono`，本專案自己改用其他時間套件也無法讓這則公告消失，所以先不改程式。
-- 之後若 Slint 移除 `chrono`，或 `chrono` 被正式標記棄用並有建議的替代套件，就評估把 `misf` 與 `misf-core` 的時間處理換掉；換掉並確認 `cargo tree --locked -i chrono` 已找不到套件後，移除 `deny.toml` 的例外。
-- 若期間出現 `chrono` 的安全漏洞公告（不只是停止維護），不適用這個例外，要另外評估。
+- As long as Slint still pulls in `chrono`, switching this project to another time crate would not make the advisory go away, so the code is not changed for now.
+- Later, if Slint drops `chrono`, or `chrono` is formally marked deprecated with a recommended replacement crate, evaluate replacing the time handling in `misf` and `misf-core`; once replaced and `cargo tree --locked -i chrono` confirms the crate is gone, remove the exception from `deny.toml`.
+- If a security vulnerability advisory for `chrono` appears in the meantime (not just unmaintained), this exception does not apply and it must be evaluated separately.
 
-## 維護檢查
+## Maintenance checks
 
-- 可執行 `cargo update --verbose`、`cargo tree --locked -i crypto-bigint`
-  及 `cargo audit`；`cargo tree --locked -i rsa` 應找不到套件。
-- `cargo deny --locked check` 應全部通過。CI 會執行 `check licenses` 與 `check advisories`，兩者任一失敗就不會發布。
-- 安全公告檢查使用當下的 RustSec 資料庫，所以即使程式沒改，新公告也可能讓 CI 失敗。先評估：有修補版本就升級；沒有修補版本時，確認影響範圍後才在 `deny.toml` 加入附原因的例外，不要為了讓 CI 通過直接加入例外。
-- 以 `cargo update -p <套件> --precise <版本>` 更新單一套件時，cargo 可能連帶重新解析其他無關套件；提交前先檢查 `Cargo.lock` 的差異只包含預期的改動。
-- 更新相容性副本時，應保留協定測試向量與舊容器解鎖測試，避免只以安全掃描結果判斷相容性；並重新以實體驗證器測試（見 [Passkey 實體測試](passkey-testing.md)）。
+- You can run `cargo update --verbose`, `cargo tree --locked -i crypto-bigint`
+  and `cargo audit`; `cargo tree --locked -i rsa` should find nothing.
+- `cargo deny --locked check` should pass entirely. CI runs `check licenses` and `check advisories`; if either fails, nothing is released.
+- The advisory check uses the current RustSec database, so new advisories can make CI fail even when the code has not changed. Evaluate first: if there is a patched version, upgrade; if not, confirm the impact before adding an exception with a reason to `deny.toml`. Do not add exceptions just to make CI pass.
+- When updating a single crate with `cargo update -p <crate> --precise <version>`, cargo may re-resolve other unrelated crates along with it; before committing, check that the `Cargo.lock` diff contains only the expected changes.
+- When updating the compatibility copy, keep the protocol test vectors and the legacy container unlock tests, so compatibility is not judged by security scan results alone; and test again with a hardware authenticator (see [Passkey Hardware Testing](passkey-testing.md)).
 
-## 授權清單
+## License list
 
-更新 `Cargo.lock` 後須執行 `./scripts/licenses.ps1`：先以 `cargo deny check licenses`
-依 `deny.toml` 確認所有相依授權與 AGPL-3.0 相容，再以 cargo-about 重新產生
-`licenses/THIRD_PARTY_LICENSES.html`，並提交產生的檔案。清單記錄所依據的
-`Cargo.lock` 雜湊；不一致時 `scripts/package.ps1`（含 CI）拒絕打包。雙授權套件依
-`about.toml` 的順序優先採用 MIT（附各套件版權行、無 NOTICE 義務）；目前只採
-Apache-2.0 的套件皆無 NOTICE 檔，LUKSbox 的 NOTICE 另附於 `licenses/LUKSbox/`。
-Slint 升級時，須確認其授權選項仍含 GPL-3.0-only；`widgets.slint` 中 `Body`／`Notice`／`Heading`／`Mono` 的 `min-height: self.preferred-height` 是為了繞過 1.18.1 的換行文字高度回歸（slint-ui/slint#13655），新版修正後可移除，移除後 `pages_respond_to_clicks` 的重新開機對話框檢查仍須通過；並確認 Windows／Linux 版沒有另外內嵌 Slint 自帶的字型（`i-slint-common` 的 Inter 字型目前只在 wasm／QNX 內嵌）；介面字型是專案自帶的 Noto Sans TC。Skia 由 `skia-bindings` 下載預先編譯檔，升級時需更新 `licenses/Skia/LICENSE`（取自建置輸出的 `LICENSE_SKIA`）；並依新版 Skia `DEPS` 釘選的版本，更新 `licenses/Skia/third_party/` 內各元件的授權全文與 `THIRD_PARTY_NOTICES.md` 的表格。實際編入的元件可用 `skia.lib` 的符號確認（例如 `png_create_read_struct`、`jpeg_read_header`、`XML_ParserCreate`、`wuffs_gif`、`D3D12MA`）。
+After updating `Cargo.lock`, run `./scripts/licenses.ps1`: it first uses `cargo deny check licenses`
+to confirm, according to `deny.toml`, that all dependency licenses are compatible with AGPL-3.0, then regenerates
+`licenses/THIRD_PARTY_LICENSES.html` with cargo-about; commit the generated file. The list records the hash of the
+`Cargo.lock` it was built from; on a mismatch, `scripts/package.ps1` (including in CI) refuses to package. Dual-licensed crates follow the
+order in `about.toml` and prefer MIT (with each crate's copyright lines, and no NOTICE obligation); crates currently taken only under
+Apache-2.0 have no NOTICE files, and the LUKSbox NOTICE is included separately in `licenses/LUKSbox/`.
+When upgrading Slint, confirm its license options still include GPL-3.0-only; the `min-height: self.preferred-height` on `Body`/`Notice`/`Heading`/`Mono` in `widgets.slint` works around the wrapped-text height regression in 1.18.1 (slint-ui/slint#13655) and can be removed once a newer version fixes it, after which the reboot dialog check in `pages_respond_to_clicks` must still pass; also confirm that the Windows/Linux builds do not embed Slint's own fonts as well (the Inter font in `i-slint-common` is currently embedded only on wasm/QNX); the UI font is the project's own Noto Sans TC. Skia is downloaded as prebuilt binaries by `skia-bindings`; when upgrading, update `licenses/Skia/LICENSE` (taken from `LICENSE_SKIA` in the build output), and, according to the versions pinned in the new Skia's `DEPS`, update the full license texts of each component in `licenses/Skia/third_party/` and the table in `THIRD_PARTY_NOTICES.md`. Which components are actually compiled in can be confirmed from symbols in `skia.lib` (for example `png_create_read_struct`, `jpeg_read_header`, `XML_ParserCreate`, `wuffs_gif`, `D3D12MA`).

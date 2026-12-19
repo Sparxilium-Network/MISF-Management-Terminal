@@ -1,229 +1,231 @@
-# MISF Management Terminal 架構
+# Architecture
 
-> 最後修改：2026-11-20 ｜ 基於 commit：`454b72b`
+> Last modified: 2026-12-19 | Base commit: `8f5d6d6`
+
+English | [繁體中文](zh-tw/architecture.md)
 
 > [!WARNING]
-> **本專案仍處於開發階段，請勿用於正式環境。** 相關安全保護機制尚未完善。
+> **This project is still under development. Do not use it in production.** Its security protections are not yet complete.
 >
-> 目前只有 **APT**（Debian／Ubuntu）在真實主機上測試過。DNF、pacman、apk 等其他功能只通過 loopback 模擬伺服器的自動測試，不保證可用或安全。
+> Only **APT** (Debian/Ubuntu) has been tested on real hosts. DNF, pacman, apk and the other features have only passed automated tests against a loopback mock server and are not guaranteed to work or to be safe.
 
-本文件描述目前的實作；每個 `.rs` 檔案的職責見 [原始碼檔案說明](PROJECT-DEV-ARCH.md)。建置、慣例與測試指令見 [開發說明](PROJECT-DEV.md)，加密容器的取捨見 [LUKSbox 加密儲存設計](luksbox-design.md)。
+This document describes the current implementation. For what each `.rs` file does, see [Source File Reference](PROJECT-DEV-ARCH.md). For building, conventions and test commands, see [Developer Guide](PROJECT-DEV.md); for the trade-offs of the encrypted container, see [LUKSbox Encrypted Storage Design](luksbox-design.md).
 
-## 目標
+## Goals
 
-讓使用者在 MISF 內就能處理大多數更新作業，不需要另外開 shell：
+Let users handle most update work inside MISF without opening a separate shell:
 
-- **常見作業用固定命令**：系統偵測、檢查更新、升級、APT dist-upgrade、重啟提示與重新開機，都是寫死在程式裡的命令，執行前在確認視窗顯示實際命令與風險，結果存進主機庫，可單台或批次執行。
-- **看得到遠端在做什麼**：這些作業的命令與輸出即時顯示在底部的終端機面板，每台主機一個分頁，密碼先遮蔽。
-- **其餘情況用內建的互動 shell**：固定命令處理不了的情況（例如 dpkg 中斷後要 `dpkg --configure -a`、要用 `nano` 改設定檔、看服務狀態），在終端機對單一主機開互動 shell，沿用 MISF 已保存的主機指紋與憑證，不必另外開 SSH 用戶端或終端機程式。
+- **Fixed commands for common tasks**: system detection, checking for updates, upgrading, APT dist-upgrade, restart hints and rebooting are all commands hard-coded in the program. Before running, a confirmation dialog shows the actual commands and risks; results are saved in the host store; they can run on one host or as a batch.
+- **See what the remote side is doing**: the commands and output of these tasks appear live in the terminal panel at the bottom, one tab per host, with passwords masked first.
+- **A built-in interactive shell for everything else**: for cases the fixed commands cannot handle (for example `dpkg --configure -a` after an interrupted dpkg, editing a config file with `nano`, checking service status), open an interactive shell to a single host in the terminal. It reuses the host fingerprint and credentials MISF already stores, so no separate SSH client or terminal program is needed.
 
-MISF 不打算取代通用的設定管理工具：不支援排程、滾動升級或 Ansible，見[測試與限制](#測試與限制)。
+MISF does not aim to replace general-purpose configuration management tools: it does not support scheduling, rolling upgrades or Ansible; see [Testing and limitations](#testing-and-limitations).
 
-## 概觀
+## Overview
 
-單一桌面執行檔：Slint（fluent 樣式、winit 視窗、Skia 繪製）顯示原生視窗，直接呼叫同一程序內的 Rust 核心。沒有管理伺服器、HTTP 服務、TOKEN 或遠端資料庫。SSH 使用內建的 russh，不執行系統 `ssh`，也不讀取本機 SSH config、known_hosts、agent 或系統私鑰。
+A single desktop executable: Slint (fluent style, winit windowing, Skia rendering) shows a native window and calls the Rust core in the same process directly. There is no management server, HTTP service, TOKEN or remote database. SSH uses the built-in russh; it does not run the system `ssh`, and does not read the local SSH config, known_hosts, agent or system private keys.
 
 ```mermaid
 flowchart LR
-    UI[Slint UI<br/>app/] -->|工作佇列| Worker[背景執行緒 + Tokio]
+    UI[Slint UI<br/>app/] -->|work queue| Worker[Background thread + Tokio]
     CLI[JSON CLI<br/>core/src/main.rs] --> Session
-    Worker --> Session[Session<br/>稽核與 debug 政策]
-    Session --> Storage[StorageSession<br/>LUKSbox 容器]
-    Storage --> DB[(hosts.lbx 內的<br/>SQLite 映像)]
-    Session -->|russh| Host[Linux 目標主機]
+    Worker --> Session[Session<br/>audit and debug policy]
+    Session --> Storage[StorageSession<br/>LUKSbox container]
+    Storage --> DB[(SQLite image<br/>inside hosts.lbx)]
+    Session -->|russh| Host[Linux target hosts]
 ```
 
-## 程式結構
+## Code structure
 
-| 位置 | 職責 |
+| Location | Responsibility |
 | --- | --- |
-| `app/ui/*.slint` | 畫面宣告：主視窗外框、側欄、主機頁、結果分頁、批次表格、設定視窗與各對話框；每頁以一個 Slint global 接收資料與送出操作 |
-| `app/src/ui/` | 視窗狀態 `App` 與各頁模組：把狀態填入對應的 Slint global，並處理該頁的操作 |
-| `app/src/session_log.rs` | 只存在記憶體的工作階段 LOG，可在設定中匯出 |
-| `app/src/worker.rs` | 把請求交給背景執行緒與 Tokio runtime，回傳進度與結果；批次中轉送每台結果與失敗詢問 |
-| `app/src/preferences.rs` | 未加密的 `ui-settings.json`（語言、外觀、介面字型、清單與批次表格偏好、自動鎖定分鐘數） |
-| `app/src/i18n.rs`、`app/locales/` | 內嵌的 zh-tw／en-us 語系，以穩定 key 與命名參數取字 |
-| `app/src/theme.rs` | 淺色／深色／跟隨系統的外觀選項（配色在 `app/ui/theme.slint`） |
-| `app/src/ui/terminal.rs`、`app/src/ui/remote_shell.rs` | 底部終端機面板：操作輸出分頁、互動 shell 分頁與其終端機模擬（`vt100`） |
-| `core/src/lib.rs` | 主機請求的分派（下表） |
-| `core/src/batch.rs` | 批次作業：並行、逐台儲存與回報、失敗時暫停詢問 |
-| `core/src/reboot.rs` | 重新開機：固定命令 `shutdown -r +1`，只限 APT 主機 |
-| `core/src/session.rs` | GUI 與 CLI 共用的入口：寫稽核日誌、套用 debug 限制，再交給 StorageSession |
-| `core/src/vault.rs` | `StorageSession`：容器建立、解鎖、金鑰槽、備份、舊版明文轉入與刪除 |
-| `core/src/passkey.rs`、`core/src/windows_passkey.rs` | FIDO2／Windows WebAuthn 解鎖 |
-| `core/src/store.rs`、`core/src/sqlite.rs`、`core/src/db_upgrade/` | 資料模型的讀寫、SQLite 強化與結構遷移 |
-| `core/src/ssh.rs`、`core/src/transcript.rs` | SSH 傳輸：主機指紋、認證、執行單一命令（含 sudo 提示）、測試連線；輸出清理與 `heading` 區段標題框 |
-| `core/src/console.rs` | 即時遠端輸出：把執行中命令的輸出切成行、遮蔽密碼後交給終端機面板 |
-| `core/src/cancel.rs` | 使用者中斷進行中的遠端操作：UI 與 worker 共用的 `Cancel` 訊號 |
-| `core/src/shell.rs` | 互動 shell：開 PTY 與 login shell，在背景雙向搬運位元組，含流量控制 |
-| `core/src/package_manager/` | 套件管理：`mod.rs`（`Manager` 與分派）、`detect.rs`（系統偵測）、`operation.rs`（檢查／升級／dist-upgrade 流程）、`apt.rs`、`dnf.rs`、`pacman.rs`、`apk.rs`（各自的固定命令、失敗判斷與解析）、`rpm.rs`（DNF 的清單解析） |
-| `core/src/model.rs` | `Host`、`SshKey`、`HostGroup`、`CheckResult`、`UpgradePlan`、`RestartStatus`、`ConnectionTest` |
-| `core/src/audit.rs`、`core/src/runtime.rs` | 操作日誌；資料目錄與 `--debug.*` 參數 |
+| `app/ui/*.slint` | Screen declarations: main window frame, sidebar, host page, result tabs, batch table, settings window and dialogs; each page receives data and sends actions through one Slint global |
+| `app/src/ui/` | Window state `App` and per-page modules: fill state into the matching Slint global and handle that page's actions |
+| `app/src/session_log.rs` | The in-memory-only session LOG, exportable from settings |
+| `app/src/worker.rs` | Hands requests to the background thread and Tokio runtime, returns progress and results; relays each host's result and failure prompts during a batch |
+| `app/src/preferences.rs` | Unencrypted `ui-settings.json` (language, appearance, UI font, list and batch table preferences, auto-lock minutes) |
+| `app/src/i18n.rs`, `app/locales/` | Embedded zh-tw/en-us locales, looked up by stable keys with named parameters |
+| `app/src/theme.rs` | Light/dark/follow-system appearance options (colors in `app/ui/theme.slint`) |
+| `app/src/ui/terminal.rs`, `app/src/ui/remote_shell.rs` | Bottom terminal panel: operation output tabs, interactive shell tabs and their terminal emulation (`vt100`) |
+| `core/src/lib.rs` | Dispatch of host requests (table below) |
+| `core/src/batch.rs` | Batch operations: concurrency, per-host saving and reporting, pausing to ask on failure |
+| `core/src/reboot.rs` | Reboot: fixed command `shutdown -r +1`, APT hosts only |
+| `core/src/session.rs` | Entry point shared by GUI and CLI: writes the audit log, applies debug restrictions, then hands off to StorageSession |
+| `core/src/vault.rs` | `StorageSession`: container creation, unlocking, key slots, backups, importing legacy plaintext and deleting it |
+| `core/src/passkey.rs`, `core/src/windows_passkey.rs` | FIDO2/Windows WebAuthn unlocking |
+| `core/src/store.rs`, `core/src/sqlite.rs`, `core/src/db_upgrade/` | Reading and writing the data model, SQLite hardening and schema migrations |
+| `core/src/ssh.rs`, `core/src/transcript.rs` | SSH transport: host fingerprints, authentication, running a single command (including the sudo prompt), connection tests; output cleanup and `heading` section title boxes |
+| `core/src/console.rs` | Live remote output: splits a running command's output into lines and masks passwords before handing it to the terminal panel |
+| `core/src/cancel.rs` | User interruption of a running remote operation: the `Cancel` signal shared by UI and worker |
+| `core/src/shell.rs` | Interactive shell: opens a PTY and login shell and moves bytes both ways in the background, with flow control |
+| `core/src/package_manager/` | Package management: `mod.rs` (`Manager` and dispatch), `detect.rs` (system detection), `operation.rs` (check/upgrade/dist-upgrade flow), `apt.rs`, `dnf.rs`, `pacman.rs`, `apk.rs` (each one's fixed commands, failure detection and parsing), `rpm.rs` (list parsing for DNF) |
+| `core/src/model.rs` | `Host`, `SshKey`, `HostGroup`, `CheckResult`, `UpgradePlan`, `RestartStatus`, `ConnectionTest` |
+| `core/src/audit.rs`, `core/src/runtime.rs` | Audit log; data directory and `--debug.*` arguments |
 
-## 請求協定
+## Request protocol
 
-UI 與 CLI 都送出 `{"action": …}` JSON 給 `Session::handle`。CLI 從 stdin 讀一個請求或請求陣列（上限 8 MiB，以 zeroize 緩衝），依序執行，輸出 `progress`／`result`／`error` 行；容器解鎖狀態只存在該程序內，密碼不放命令列。
+Both UI and CLI send `{"action": …}` JSON to `Session::handle`. The CLI reads one request or an array of requests from stdin (up to 8 MiB, in a zeroize buffer), runs them in order and prints `progress`/`result`/`error` lines. The container's unlocked state exists only within that process, and passwords are never put on the command line.
 
-- **儲存**：`storage_status`、`vault_create`、`vault_unlock`、`vault_unlock_passkey`、`vault_lock`、`vault_upgrade`、`vault_upgrade_cancel`、`vault_add_key`、`vault_add_passkey`、`vault_rename_key`、`vault_revoke_key`、`vault_backup`、`vault_delete_plaintext`。
-- **主機資料**（需已解鎖）：`list`、`save`、`delete`、`convert_storage`、`key_add`、`key_delete`、`group_add`、`group_rename`、`group_collapse`、`group_delete`、`arrange`。
-- **遠端**：`probe`、`trust`、`test`、`check`、`upgrade`、`dist_upgrade`、`batch`、`reboot`、`shell_open`（只有 GUI 使用；shell 開啟後的按鍵與輸出不經請求協定，見[終端機與互動 shell](#終端機與互動-shell)）。
+- **Storage**: `storage_status`, `vault_create`, `vault_unlock`, `vault_unlock_passkey`, `vault_lock`, `vault_upgrade`, `vault_upgrade_cancel`, `vault_add_key`, `vault_add_passkey`, `vault_rename_key`, `vault_revoke_key`, `vault_backup`, `vault_delete_plaintext`.
+- **Host data** (requires unlocking): `list`, `save`, `delete`, `convert_storage`, `key_add`, `key_delete`, `group_add`, `group_rename`, `group_collapse`, `group_delete`, `arrange`.
+- **Remote**: `probe`, `trust`, `test`, `check`, `upgrade`, `dist_upgrade`, `batch`, `reboot`, `shell_open` (GUI only; once the shell is open, keystrokes and output bypass the request protocol; see [Terminal and interactive shell](#terminal-and-interactive-shell)).
 
-## 主機、金鑰與分類
+## Hosts, keys and groups
 
-主機保存名稱、位址、埠、帳號、備註、認證方式與 sudo 密碼。認證為密碼，或 OpenSSH／PEM 私鑰加私鑰密語；只支援 Ed25519 與 ECDSA（nistp256／384／521），RSA 在匯入與連線時拒絕（原因見[依賴更新](dependency-updates.md#不支援-rsa)）。私鑰可存成共用金鑰（`ssh_keys`），主機以 `key_id` 引用，連線時由核心填入；UI 只收到名稱、演算法與指紋。仍被引用的金鑰不能刪除。
+A host stores its name, address, port, account, notes, authentication method and sudo password. Authentication is a password, or an OpenSSH/PEM private key plus its passphrase. Only Ed25519 and ECDSA (nistp256/384/521) are supported; RSA is rejected on import and when connecting (for why, see [Dependency updates](dependency-updates.md#no-rsa-support)). A private key can be saved as a shared key (`ssh_keys`); hosts reference it by `key_id` and the core fills it in when connecting. The UI only receives the name, algorithm and fingerprint. A key that is still referenced cannot be deleted.
 
-側欄分類由 `group_*` 動作管理；刪除分類只把主機改回未分類。拖曳後 UI 先即時顯示，再送出 `arrange`，帶齊全部分類 ID 與每台主機的 `{id, group_id}` 順序；兩份清單必須與主機庫完全一致，否則整筆拒絕並重新載入。
+Sidebar groups are managed by the `group_*` actions; deleting a group only moves its hosts back to ungrouped. After a drag, the UI updates the display immediately, then sends `arrange` with every group ID and the `{id, group_id}` order of every host. Both lists must match the host store exactly; otherwise the whole request is rejected and the list reloads.
 
-`save` 一律沿用伺服器端的偵測結果、信任指紋、檢查結果與連線資訊；位址或埠變更時清除這些資料。
+`save` always keeps the server-side detection result, trusted fingerprint, check result and connection details; changing the address or port clears them.
 
-## SSH 連線
+## SSH connections
 
-- **主機指紋**：`probe` 只取 SHA-256 指紋，`trust` 由使用者確認後保存。未確認前不送出帳密；指紋不同立即中止，不嘗試認證。
-- **錯誤**：沒有共同主機金鑰演算法時（例如只提供 RSA 主機金鑰），顯示需啟用 Ed25519／ECDSA 的說明。錯誤訊息經 `Host::redact` 遮蔽已知密碼與位址片段。
-- **連線資訊**：`test` 每次產生一筆 `ConnectionTest`（成功、失敗都存，每台只留最後一次），來源為 `check_server_key`、`client::Handler::kex_done` 與認證結果：伺服器版本（移除控制字元、最多 255 字）、金鑰交換、主機金鑰演算法與指紋、加密演算法、雙向 MAC（AEAD 為 `none`）、是否啟用嚴格金鑰交換、登入方式與用戶端公鑰演算法／指紋，以及核心、發行版與可用套件管理器。不含密碼、私鑰或遠端輸出。UI 在結果卡片的「連線資訊」分頁顯示，失敗時重新載入清單以顯示部分結果。
-- **sudo**：一般帳號以 `sudo -S -p '__MISF_SUDO_PROMPT__'` 執行，輸出出現這個提示字串時才把密碼經 channel stdin 送出，每個 channel 最多送一次，第二次出現即中止。只有命令本身帶有這個提示字串（也就是經過 sudo）時才會回應，root 的命令不帶 sudo，輸出中出現提示字串也不送密碼、不中止，root 也不傳入密碼。免密碼 sudo 的帳號無法用這個方式區分，使用指南建議改用私鑰登入並把 sudo 密碼欄留空。PTY 預設開啟。連線每 30 秒送 keepalive。
+- **Host fingerprint**: `probe` only fetches the SHA-256 fingerprint; `trust` saves it after the user confirms. No credentials are sent before confirmation; a different fingerprint aborts immediately without attempting authentication.
+- **Errors**: when there is no common host key algorithm (for example the server only offers an RSA host key), a message explains that Ed25519/ECDSA must be enabled. Error messages pass through `Host::redact`, which masks known passwords and address fragments.
+- **Connection details**: each `test` produces one `ConnectionTest` (saved on success and failure; only the latest one per host is kept), drawn from `check_server_key`, `client::Handler::kex_done` and the authentication result: server version (control characters removed, at most 255 characters), key exchange, host key algorithm and fingerprint, cipher, MAC in each direction (`none` for AEAD), whether strict key exchange is enabled, login method and client public key algorithm/fingerprint, plus kernel, distribution and available package managers. It contains no passwords, private keys or remote output. The UI shows it in the "Connection" tab of the result card; on failure the list reloads to show partial results.
+- **sudo**: non-root accounts run commands with `sudo -S -p '__MISF_SUDO_PROMPT__'`. Only when this prompt string appears in the output is the password sent through the channel's stdin, at most once per channel; a second appearance aborts. It only responds when the command itself carries this prompt string (that is, goes through sudo). Root commands do not use sudo, so the prompt string appearing in their output neither sends a password nor aborts, and root is never given the password. Accounts with passwordless sudo cannot be told apart this way; the user guide recommends logging in with a private key and leaving the sudo password field empty. A PTY is on by default. Connections send a keepalive every 30 seconds.
 
-## 系統偵測與套件管理
+## System detection and package management
 
-每個套件管理器一個檔案，命令一律是 `&'static str` 常數，不把主機紀錄中的任何值插入命令；確認視窗顯示的就是實際執行的字串。`Manager` 以 `match` 分派，新增套件管理器時編譯器會要求補齊每個操作。測試確認 root 命令不含 sudo、一般帳號的命令都使用相同的 `sudo -S -p` 提示標記。
+Each package manager has one file, and every command is a `&'static str` constant; no value from the host record is inserted into a command. What the confirmation dialog shows is the exact string that runs. `Manager` dispatches with `match`, so when a package manager is added the compiler demands every operation be covered. Tests confirm that root commands do not contain sudo and that non-root commands all use the same `sudo -S -p` prompt marker.
 
-每次測試、檢查或升級先以 `sh -c` 執行 `uname -s`／`uname -r`、讀取 `/etc/os-release` 的 NAME／VERSION_ID（例如「Debian 13」「Ubuntu 26.04」），並列出可用的 apt、dnf、pacman 與 apk。只接受 Linux，依 APT → DNF → pacman → apk 選擇；沒有其中任何一種（例如只有 yum）時只支援連線測試。舊版存下的 BSD、YUM、pkg 設定在讀取主機庫時（`Host::forget_unsupported`）改回 Linux 與自動偵測，不另做資料庫升級，下次儲存時寫回。使用者可在主機上指定套件管理器（`manager_choice`），但它必須確實存在。主機已有偵測紀錄時，執行時偵測結果不同即失敗，不執行套件命令，因為確認視窗顯示的是紀錄中的命令。
+Each test, check or upgrade first runs, via `sh -c`, `uname -s`/`uname -r`, reads NAME/VERSION_ID from `/etc/os-release` (for example "Debian 13", "Ubuntu 26.04"), and lists which of apt, dnf, pacman and apk are available. Only Linux is accepted, and the choice follows APT → DNF → pacman → apk; when none of them is present (for example only yum), only connection tests are supported. BSD, YUM and pkg settings saved by older versions are reset to Linux and auto-detect when the host store is read (`Host::forget_unsupported`), without a separate database upgrade, and are written back on the next save. Users can pick a package manager for a host (`manager_choice`), but it must actually exist. When a host already has a detection record and detection at run time gives a different result, the run fails without running any package command, because the confirmation dialog showed the commands from the record.
 
-| 管理器 | 檢查 | 升級 | 實機測試 |
+| Manager | Check | Upgrade | Tested on real hosts |
 | --- | --- | --- | --- |
-| APT | `apt-get -q=1 update`，再以英文 locale 列出待更新套件；有待更新套件時以唯讀的 `apt-get -s -q=1 upgrade` 找出 phasing 延後的套件；模擬中有被保留的套件時，再以唯讀的 dist-upgrade 模擬確認哪些只是被分階段推送連帶保留，一併算成延後（方法見下方 kept back 一節） | `apt-get -y upgrade`（`DEBIAN_FRONTEND=noninteractive`、`NEEDRESTART_MODE=l`、`--force-confdef --force-confold`）；另有使用者明確選擇的 `dist-upgrade`（相同參數） | upgrade 已測試；dist-upgrade 未實機測試 |
-| DNF | `makecache`，再 `check-update -C` 並輸出 `rpm -qa` 版本；退出碼 0／100 為成功 | `-y upgrade` | 未測試 |
-| pacman | `checkupdates`（pacman-contrib，需 fakeroot）在 `/tmp/checkup-db-<UID>` 同步私有資料庫，再 `checkupdates --nosync`；退出碼 0／2 為成功；不經 sudo，不動系統資料庫 | `pacman -Syu --noconfirm --noprogressbar` | 未測試 |
-| apk | `apk update`，再 `apk list --upgradable`（不經 sudo） | `apk upgrade --no-progress` | 未測試 |
+| APT | `apt-get -q=1 update`, then list pending packages under an English locale; when there are pending packages, a read-only `apt-get -s -q=1 upgrade` finds packages deferred by phasing; when the simulation has kept-back packages, a read-only dist-upgrade simulation confirms which are only held back as a side effect of a phased rollout, and those are also counted as deferred (method in the kept back section below) | `apt-get -y upgrade` (`DEBIAN_FRONTEND=noninteractive`, `NEEDRESTART_MODE=l`, `--force-confdef --force-confold`); plus `dist-upgrade` when the user explicitly chooses it (same parameters) | upgrade tested; dist-upgrade not tested on real hosts |
+| DNF | `makecache`, then `check-update -C` and print `rpm -qa` versions; exit codes 0/100 mean success | `-y upgrade` | Not tested |
+| pacman | `checkupdates` (pacman-contrib, needs fakeroot) syncs a private database in `/tmp/checkup-db-<UID>`, then `checkupdates --nosync`; exit codes 0/2 mean success; no sudo, the system database is not touched | `pacman -Syu --noconfirm --noprogressbar` | Not tested |
+| apk | `apk update`, then `apk list --upgradable` (no sudo) | `apk upgrade --no-progress` | Not tested |
 
-- 索引更新失敗不讀套件清單，也不開始升級。APT 輸出含 `E:`、DNF 含 `Error:`／`Failed to download metadata`／`Ignoring repositories`、pacman 含 `==> ERROR:`（失敗時另提示需要 pacman-contrib 與 fakeroot）、apk 含 `ERROR:` 或打不開／抓不到／略過索引的 `WARNING:`（apk 此時仍以 0 結束），或非零退出碼，即為失敗。升級輸出中各管理器自己的錯誤行（APT `E:`、DNF `Error:`、pacman `error:`、apk `ERROR:`）即使退出碼為 0 也視為失敗，並提示遠端可能已部分升級。索引更新上限 5 分鐘；升級沒有時間上限，10 分鐘沒有新輸出時提醒並（APT）唯讀讀取主機狀況。APT 執行前以 `apt_lock::SNAPSHOT` 確認沒有 apt／dpkg 在執行、也沒有設定到一半的套件。
-- 升級前後各讀一次待更新清單：`CheckResult.upgraded` 為升級後消失的套件，`packages` 為剩餘套件，`operation` 為 `check`／`upgrade`／`dist_upgrade`。APT 的 phasing 延後套件在載入時從保存的輸出解析（升級或檢查的模擬皆可），kept back 套件與 dist-upgrade 計畫只從升級類結果解析，皆不另存欄位。
-- 輸出統一換行、移除 ANSI 與終端控制字串後保存，UI 以可選取的等寬文字顯示。每個步驟以 `transcript::heading` 產生的星號框標題分段（更新套件索引、待更新套件、APT upgrade、dist-upgrade 模擬、重新啟動狀態），框寬依標題的顯示寬度（中文算兩格）。每台主機只保存最近一次檢查或升級。
+- If the index refresh fails, the package list is not read and no upgrade starts. It counts as failed when the output contains `E:` for APT; `Error:`/`Failed to download metadata`/`Ignoring repositories` for DNF; `==> ERROR:` for pacman (with an extra hint that pacman-contrib and fakeroot are needed); `ERROR:` or a `WARNING:` about an index that cannot be opened, fetched or was skipped for apk (apk still exits with 0 in that case); or when the exit code is non-zero. Each manager's own error lines in upgrade output (APT `E:`, DNF `Error:`, pacman `error:`, apk `ERROR:`) count as failure even with exit code 0, with a hint that the remote side may be partly upgraded. The index refresh is limited to 5 minutes; upgrades have no time limit, but after 10 minutes without new output the user is warned and (APT) the host's state is read read-only. Before running, APT uses `apt_lock::SNAPSHOT` to confirm that no apt/dpkg is running and no package is half-configured.
+- The pending list is read once before and once after an upgrade: `CheckResult.upgraded` holds the packages that disappeared after the upgrade, `packages` holds the remaining ones, and `operation` is `check`/`upgrade`/`dist_upgrade`. APT's phasing-deferred packages are parsed from the saved output on load (from either the upgrade or the check simulation); kept-back packages and the dist-upgrade plan are parsed only from upgrade-type results. None of these are stored in separate fields.
+- Output is saved after normalizing line endings and removing ANSI and terminal control sequences; the UI shows it as selectable monospace text. Each step is separated by an asterisk-boxed heading produced by `transcript::heading` (refreshing package indexes, pending packages, APT upgrade, dist-upgrade simulation, restart status); the box width follows the heading's display width (CJK characters count as two cells). Only the latest check or upgrade is kept per host.
 
-### Kept back 與 dist-upgrade（只限 APT）
+### Kept back and dist-upgrade (APT only)
 
-- `apt-get upgrade` 不安裝新套件也不移除套件，所以需要新套件的更新（例如核心的 `linux-generic` 需要新的 `linux-image-*`）會被列在「The following packages have been kept back:」，退出碼仍為 0。MISF 解析這份清單存入 `CheckResult.kept_back`（扣除 phasing 延後的套件）。
-- 有 kept back 時，接著執行唯讀的 `apt::SIMULATE`（`apt-get -s dist-upgrade`，不取鎖、不需 sudo、不變更系統），解析 `Inst`／`Remv` 行為 `UpgradePlan`：新安裝、升級（舊→新版本）與移除。模擬失敗只讓 `plan` 為空。
-- 依賴分階段延後套件新版本的套件，APT 會列為 kept back 而不是延後，`apt-get -s dist-upgrade` 也一樣（2026-11-18 在 Ubuntu 26.04 實機確認：16 個 Plasma 套件在兩種模擬中都是 kept back）。所以 `SIMULATE` 仍不會升級某些被保留的套件時，再跑唯讀的 `apt::SIMULATE_PHASED`（`-o APT::Get::Always-Include-Phased-Updates=true`，假設所有分階段更新都已推送到這台主機）：它會升級、`SIMULATE` 不會的套件（`apt::phasing_freed`）只是在等推送，改記在 `phased`，不算 kept back；全部如此時沒有 `plan`，也不會彈出報告。檢查時的升級模擬有被保留的套件時也做同樣的確認。`SIMULATE_PHASED` 只在需要時執行，不列在確認視窗的命令清單中。
-- 從保存的執行輸出讀回結果時套用同樣的規則（`apt::phased_in_transcript`，依 `transcript::section` 分開兩次模擬；`plan` 只從 `SIMULATE` 那一段解析）。
-- 升級（`operation: "upgrade"`）結束時（單台，或整個批次結束後），UI 彈出報告：每台需要 dist-upgrade 的主機一個勾選框與一行模擬摘要；模擬沒有變動（`plan` 為空）的主機預設不勾選。報告本身就是 dist-upgrade 的確認（顯示風險與「我了解」勾選），只能以「執行」或「取消」關閉；勾選一台時以單台、多台時以批次執行。「詳細情況」開啟獨立視窗（`KeptBackWindow`），列出被保留的套件、模擬的每個變動、從保存的執行輸出取出的 `apt::SIMULATION_TITLE` 段落，以及 dist-upgrade 的命令。dist-upgrade 的結果不再彈出報告；仍有 kept back 時只在狀態列列出主機。
-- `dist_upgrade` 請求（單台與批次 `operation: "dist_upgrade"`）只有 APT 有命令，其他套件管理器在任何套件命令前就失敗。確認視窗列出實際命令、較強的風險說明，以及各主機上次模擬的新裝／升級／移除數量與將移除的套件。稽核動作為 `dist_upgrade`、`batch_dist_upgrade`。
+- `apt-get upgrade` neither installs new packages nor removes packages, so updates that need new packages (for example the kernel's `linux-generic` needing a new `linux-image-*`) are listed under "The following packages have been kept back:" and the exit code is still 0. MISF parses this list into `CheckResult.kept_back` (minus the phasing-deferred packages).
+- When there are kept-back packages, MISF then runs the read-only `apt::SIMULATE` (`apt-get -s dist-upgrade`, takes no lock, needs no sudo, changes nothing) and parses its `Inst`/`Remv` lines into an `UpgradePlan`: new installs, upgrades (old → new version) and removals. A failed simulation only leaves `plan` empty.
+- Packages that depend on a new version of a phased-deferred package are listed by APT as kept back rather than deferred, and `apt-get -s dist-upgrade` does the same (confirmed on a real Ubuntu 26.04 host on 2026-11-18: 16 Plasma packages were kept back in both simulations). So when `SIMULATE` still would not upgrade some kept-back packages, MISF runs the read-only `apt::SIMULATE_PHASED` (`-o APT::Get::Always-Include-Phased-Updates=true`, assuming every phased update has already rolled out to this host): packages it would upgrade but `SIMULATE` would not (`apt::phasing_freed`) are only waiting for the rollout; they are recorded in `phased` instead and do not count as kept back. When that applies to all of them there is no `plan` and no report pops up. The same check is done when the upgrade simulation during a check has kept-back packages. `SIMULATE_PHASED` only runs when needed and is not listed in the confirmation dialog's command list.
+- The same rules apply when reading results back from saved output (`apt::phased_in_transcript`, which separates the two simulations by `transcript::section`; `plan` is parsed only from the `SIMULATE` section).
+- When an upgrade (`operation: "upgrade"`) finishes (for a single host, or after a whole batch), the UI pops up a report: one checkbox and one line of simulation summary per host that needs a dist-upgrade; hosts whose simulation shows no changes (empty `plan`) are unchecked by default. The report itself is the dist-upgrade confirmation (it shows the risks and an "I understand" checkbox) and can only be closed with "Run dist-upgrade (N hosts)" or "Cancel"; with one host ticked it runs as a single operation, with several as a batch. "Details…" opens a separate window (`KeptBackWindow`) listing the kept-back packages, every change in the simulation, the `apt::SIMULATION_TITLE` section taken from the saved output, and the dist-upgrade commands. A dist-upgrade's result does not pop up the report again; if packages are still kept back, the hosts are only listed in the status bar.
+- `dist_upgrade` requests (single host, and batch `operation: "dist_upgrade"`) only have commands for APT; other package managers fail before any package command runs. The confirmation dialog lists the actual commands, a stronger risk statement, and each host's new install/upgrade/removal counts from its last simulation along with the packages that will be removed. The audit actions are `dist_upgrade` and `batch_dist_upgrade`.
 
-### 重啟提示與重新開機（只限 APT）
+### Restart hints and rebooting (APT only)
 
-- **不解析升級輸出**：needrestart 在升級時印出的文字是給人看的，格式會隨版本與設定改變，也只在 MISF 升級時才出現。改為在檢查或升級成功讀完清單後，另外執行固定、唯讀的 `apt::STATUS`：讀 `/var/run/reboot-required`（與 `.pkgs`），再以 `needrestart -r l -b`（只列出、機器可讀格式）取得目前／預期核心（`KSTA` ≥ 2 視為需要重新開機）、需要重啟的服務、容器與使用者工作階段。沒有 needrestart 時只回報 reboot-required，服務清單標示為未知而不是「沒有」。
-- **與 update／upgrade 相同的 sudo 機制**：root 直接執行 `apt::STATUS`；一般帳號執行 `apt::SUDO_STATUS`，整段 `sh -c` 放在 `sudo -S -p` 裡跑，sudo 密碼同樣經 channel stdin 傳送。needrestart 以 root 身分掃描所有行程，主機需保持更新（舊版有 CVE-2024-48990 等本機提權漏洞）。這條命令列在確認視窗的命令清單中。
-- **不影響主結果**：讀取失敗或逾時（2 分鐘）只讓 `CheckResult.restart` 為空，檢查／升級仍算成功；原始輸出附在執行輸出的「重新啟動狀態」段落。
-- **永不自動重啟服務**：升級命令固定帶 `NEEDRESTART_MODE=l`，MISF 不提供重啟個別服務的功能（那需要把服務名稱組進命令）。UI 只顯示需要重啟的項目：主機頁的警示列、結果卡片的「重啟提示」分頁與批次表格的「重啟提示」欄。
-- **重新開機**：`{"action":"reboot","id":…}` 只接受已偵測為 APT 的主機，執行固定命令 `shutdown -r +1`（root 直接執行，一般帳號經 `sudo -S`），1 分鐘後才重開，主機上可用 `shutdown -c` 取消，SSH 命令也能正常結束。UI 需兩次確認：第一個視窗列出命令與風險並要求勾選，第二個視窗再問一次主機名稱與位址。稽核記錄 `reboot`、`reboot_prompt`、`reboot_cancel`；debug 模式只允許 loopback 主機。
+- **Upgrade output is not parsed**: the text needrestart prints during an upgrade is meant for people; its format changes with versions and settings, and it only appears when MISF itself upgrades. Instead, after a check or upgrade successfully reads the list, MISF separately runs the fixed, read-only `apt::STATUS`: it reads `/var/run/reboot-required` (and `.pkgs`), then uses `needrestart -r l -b` (list only, machine-readable format) to get the current/expected kernel (`KSTA` ≥ 2 means a reboot is needed), services needing restart, containers and user sessions. Without needrestart only reboot-required is reported, and the service list is marked unknown rather than "none".
+- **Same sudo mechanism as update/upgrade**: root runs `apt::STATUS` directly; non-root accounts run `apt::SUDO_STATUS`, which runs the whole `sh -c` inside `sudo -S -p`, with the sudo password likewise sent through the channel's stdin. needrestart scans every process as root, so hosts must be kept up to date (older versions have local privilege escalation vulnerabilities such as CVE-2024-48990). This command is listed in the confirmation dialog's command list.
+- **Does not affect the main result**: a read failure or timeout (2 minutes) only leaves `CheckResult.restart` empty; the check/upgrade still counts as successful. The raw output is attached to the "Restart status" section of the run output.
+- **Services are never restarted automatically**: upgrade commands always carry `NEEDRESTART_MODE=l`, and MISF offers no way to restart individual services (that would require putting service names into commands). The UI only shows what needs restarting: the warning bar on the host page, the "Restart" tab of the result card and the "Restart" column of the batch table.
+- **Rebooting**: `{"action":"reboot","id":…}` only accepts hosts detected as APT and runs the fixed command `shutdown -r +1` (root runs it directly, non-root accounts through `sudo -S`). The reboot happens only after 1 minute, it can be cancelled on the host with `shutdown -c`, and the SSH command can finish normally. The UI requires two confirmations: the first dialog lists the command and risks and requires a checkbox; the second asks again with the host name and address. The audit log records `reboot`, `reboot_prompt` and `reboot_cancel`; debug mode only allows loopback hosts.
 
-## 批次作業
+## Batch operations
 
-`{"action":"batch","operation":"check"|"upgrade"|"dist_upgrade","ids":[…],"parallel":n}` 去除重複 ID 後讀取主機快照，最多 256 台，以 Tokio JoinSet 同時執行 `parallel` 台（1–32，省略時 8；超出範圍整批拒絕）。任何 ID 不存在、套件管理器未偵測或彼此不同時整批拒絕。
+`{"action":"batch","operation":"check"|"upgrade"|"dist_upgrade","ids":[…],"parallel":n}` removes duplicate IDs, reads a snapshot of the hosts (at most 256), and runs `parallel` hosts at once with a Tokio JoinSet (1–32, 8 when omitted; out of range rejects the whole batch). The whole batch is rejected if any ID does not exist, or if a package manager is undetected or the managers differ.
 
-每台主機一完成就寫回主機庫，再透過 `batch::Observer::finished` 回報；中途關閉程式也保留已完成的主機。某台結果不是 `success`（含工作異常結束，記為失敗）時呼叫 `Observer::failed`，在得到 `Decision` 之前不開始新主機，但已在執行的主機繼續跑完並照常儲存與回報；等待期間的其他失敗排隊依序詢問。`Abort` 後不再開始任何主機，已在執行的不會中途停止（可能正在安裝套件），回應的 `skipped` 列出未執行的主機 ID，稽核日誌記為 `cancelled`。某台結果無法儲存時同樣停止開始新主機，等執行中的跑完後回傳錯誤。
+Each host is written back to the host store as soon as it finishes, then reported through `batch::Observer::finished`; closing the program midway keeps the finished hosts. When a host's result is not `success` (including a task that ended abnormally, recorded as failed), `Observer::failed` is called. No new host starts until a `Decision` is received, but hosts already running finish and are saved and reported as usual; other failures during the wait queue up and are asked about in order. After `Abort` no more hosts start; running ones are not stopped midway (they may be installing packages). The response's `skipped` lists the IDs of hosts that did not run, and the audit log records `cancelled`. When a host's result cannot be saved, new hosts likewise stop starting, and an error is returned once running hosts finish.
 
-GUI 的 worker 把 `finished` 轉成即時更新表格列、把 `failed` 轉成無法略過的視窗（「中斷批次作業」／「繼續其他主機」）；視窗關閉或程式結束時視為中斷。CLI 與 `dispatch` 使用 `batch::Unattended`：不回報、遇到失敗一律繼續。UI 依套件管理器分組，只能勾選同一組中已確認指紋的主機；升級前顯示主機清單、實際命令與風險，並要求勾選確認。
+The GUI worker turns `finished` into live updates of table rows, and `failed` into a dialog that cannot be skipped ("Stop the batch"/"Continue with the others"); closing the dialog or exiting the program counts as stopping. The CLI and `dispatch` use `batch::Unattended`: no reporting, and always continue on failure. The UI groups hosts by package manager and only lets the user tick hosts with confirmed fingerprints within the same group. Before upgrading it shows the host list, the actual commands and the risks, and requires a confirmation checkbox.
 
-## 終端機與互動 shell
+## Terminal and interactive shell
 
-### 操作輸出
+### Operation output
 
-檢查、升級、dist-upgrade 與重新開機執行時，`ssh::execute` 把每段輸出交給 `console::Echo`：
+While a check, upgrade, dist-upgrade or reboot runs, `ssh::execute` hands each chunk of output to `console::Echo`:
 
-- `Lines` 收到行尾（`\n`，或進度列用的 `\r`；跨兩段的 `\r\n` 只算一次）才送出整行，所以 ANSI 序列、UTF-8 字元與密碼不會被切開。
-- 送出前移除終端控制字元，並把該主機的密碼、sudo 密碼、私鑰密語與私鑰各行換成「[已隱藏]」。
-- 單行上限 8 KiB（`LINE_LIMIT`）：超過時只顯示開頭並標示截斷，其餘丟棄到下一個行尾；截斷點附近的密碼片段一定一起丟掉。存進主機庫的完整輸出不受影響。
-- sudo 提示以 `ssh::count_prompts` 增量計數，不重複掃描整個輸出緩衝區。
+- `Lines` only emits a whole line once it receives a line ending (`\n`, or `\r` used by progress bars; a `\r\n` split across two chunks counts once), so ANSI sequences, UTF-8 characters and passwords are never cut apart.
+- Before emitting, terminal control characters are removed, and the host's password, sudo password, key passphrase and each line of the private key are replaced with `[已隱藏]` ("hidden").
+- A single line is limited to 8 KiB (`LINE_LIMIT`): beyond that, only the start is shown with a truncation mark, and the rest is discarded until the next line ending; password fragments near the cut are always discarded with it. The full output saved in the host store is unaffected.
+- sudo prompts are counted incrementally with `ssh::count_prompts`, without rescanning the whole output buffer.
 
-UI 每台主機一個分頁，最多保留約 10,000 行；終端機只保存在記憶體，鎖定時清除。
+The UI has one tab per host and keeps about 10,000 lines at most; the terminal exists only in memory and is cleared on lock.
 
-### 互動 shell
+### Interactive shell
 
-- **開啟**：`shell_open` 與其他遠端操作走相同的指紋核對、認證與 debug 限制，開 `xterm-256color` PTY 與 login shell，等到伺服器回覆兩個請求都成功才算開啟。開啟不另外確認。
-- **輸入與輸出**：開啟後的按鍵、貼上、視窗大小與關閉經 `shell::Shells` 直接送進 shell，不經請求佇列；遠端輸出以 `Event::ShellOutput` 交給 UI，由 `vt100` 模擬畫面。MISF 不記錄輸入與輸出，稽核只記 `shell_open`、`shell_close`。
-- **與固定命令的關係**：檢查、升級等操作執行中，shell 暫停輸入，避免與 MISF 的命令同時改動主機。在 shell 中的操作不會更新主機庫裡的結果，需要重新檢查。
-- **流量控制**：每個 shell 未畫出的輸出超過 1 MiB（`WINDOW`）時 core 停止讀取 channel，讓 SSH 視窗擋住遠端；UI 每輪最多處理固定數量的事件，其餘以計時器接續。關閉要求可以中斷卡住的寫入。
-- **結束**：遠端結束、使用者關閉分頁、鎖定（含自動鎖定）、關閉程式（先詢問）都會結束 shell。終端機模擬器解析或繪製出錯時，只讓該 shell 失敗並關閉遠端連線。
-- **限制**：不支援中文輸入法與滑鼠選取；終端機內容不先 zeroize（`vt100` 的內部資料無法逐格抹除，與過往操作一致）。
+- **Opening**: `shell_open` goes through the same fingerprint check, authentication and debug restrictions as other remote operations, opens an `xterm-256color` PTY and a login shell, and counts as open only after the server acknowledges both requests. Opening needs no separate confirmation.
+- **Input and output**: once open, keystrokes, pastes, window size and close are sent straight to the shell through `shell::Shells`, bypassing the request queue; remote output reaches the UI as `Event::ShellOutput`, and `vt100` emulates the screen. MISF does not record input or output; the audit log only records `shell_open` and `shell_close`.
+- **Relation to fixed commands**: while a check, upgrade or similar operation runs, shell input is paused so it does not change the host at the same time as MISF's commands. Actions in the shell do not update the results in the host store; run a new check.
+- **Flow control**: when a shell's undrawn output exceeds 1 MiB (`WINDOW`), the core stops reading the channel and lets the SSH window hold back the remote side; the UI handles at most a fixed number of events per round and continues the rest on a timer. A close request can interrupt a stuck write.
+- **Ending**: the shell ends when the remote side exits, the user closes the tab, on lock (including auto-lock), or when the program closes (after asking). If the terminal emulator fails to parse or draw, only that shell fails and its remote connection is closed.
+- **Limitations**: Chinese input methods and mouse selection are not supported; terminal contents are not zeroized (the internal data of `vt100` cannot be wiped cell by cell, consistent with past operations).
 
-## 本機儲存
+## Local storage
 
-資料目錄預設為使用者目錄的 `.misf-management/`，可用 `MISF_DATA_DIR` 或 `--debug.dir` 改變：
+The data directory defaults to `.misf-management/` in the user's home directory and can be changed with `MISF_DATA_DIR` or `--debug.dir`:
 
-| 檔案 | 內容 | 加密 |
+| File | Contents | Encrypted |
 | --- | --- | --- |
-| `hosts.lbx`（另有 `.header-bak`／`.meta-bak` 復原鏡像） | 主機庫 | 是 |
-| `hosts.lbx.enabled` | 已建立容器的標記，不含資料 | 否 |
-| `ui-settings.json` | 語言、外觀、字型、視窗與清單偏好，不含憑證 | 否 |
-| `logs/actions-YYYY-MM-DD.jsonl` | 操作日誌 | 否 |
+| `hosts.lbx` (plus `.header-bak`/`.meta-bak` recovery mirrors) | Host store | Yes |
+| `hosts.lbx.enabled` | Marker that a container has been created; holds no data | No |
+| `ui-settings.json` | Language, appearance, font, window and list preferences; no credentials | No |
+| `logs/actions-YYYY-MM-DD.jsonl` | Audit log | No |
 
 ### StorageSession
 
-主機庫一律為 LUKSbox 容器，沒有未加密模式。沒有 `hosts.lbx`／`hosts.lbx.enabled` 時狀態為未建立且鎖定，除儲存動作外一律拒絕；鎖定、錯誤密碼、容器損壞或遺失時也不會改讀明文。解鎖狀態與金鑰保存在背景 worker 的 `StorageSession`，不在每次請求重建。
+The host store is always a LUKSbox container; there is no unencrypted mode. Without `hosts.lbx`/`hosts.lbx.enabled` the state is not-created and locked, and everything except storage actions is rejected; being locked, a wrong password, or a damaged or missing container never falls back to reading plaintext. The unlocked state and keys are held in the background worker's `StorageSession` and are not rebuilt per request.
 
-- **建立**：`vault_create` 先檢查新密碼（至少 8 字元，含數字、字母、符號其中兩種，空白只計長度；`vault::passphrase_problem`，GUI 與核心各檢查一次）。資料直接從記憶體寫入暫存容器，關閉後以密碼重新解鎖並比對，通過才放到正式路徑。
-- **舊版明文轉入**：同目錄有舊版 `hosts.db`（或更早的 `hosts.json`）時，以 `hosts.lock` 跨程序互斥讀出後轉入容器，原檔保留。全新設定檔不寫出任何明文檔。
-- **刪除明文副本**：GUI 啟動與解鎖後若發現上述檔案，顯示完整路徑並詢問。`vault_delete_plaintext` 要求已解鎖、明確確認及完全相同的絕對路徑，先驗證容器、取得明文資料鎖，拒絕非一般檔案、symlink 與 Windows reparse point，只刪除該檔（`hosts.db` 連同 `-journal`）。這不是安全抹除。
-- **儲存**：每次在記憶體建立全新 SQLite 資料庫並序列化（不殘留已刪除的列），寫入新 VFS inode 後 rename，於單一中繼資料提交取代 `/hosts.db`。容器內若仍是舊格式 `/hosts.json`，讀取時轉換，下一次儲存（或 `convert_storage`）在同一提交中換成 `/hosts.db`。
+- **Creation**: `vault_create` first checks the new password (at least 8 characters, containing two of digits, letters and symbols; spaces only count toward length; `vault::passphrase_problem`, checked once by the GUI and once by the core). Data is written from memory directly into a temporary container, which is closed, unlocked again with the password and compared; only if that passes is it moved to the real path.
+- **Importing legacy plaintext**: when the same directory has a legacy `hosts.db` (or the older `hosts.json`), it is read under cross-process mutual exclusion via `hosts.lock` and imported into the container; the original file is kept. A brand-new profile never writes any plaintext file.
+- **Deleting the plaintext copy**: if the GUI finds such files at startup or after unlocking, it shows the full path and asks. `vault_delete_plaintext` requires an unlocked store, explicit confirmation and an identical absolute path; it first verifies the container and takes the plaintext data lock, rejects non-regular files, symlinks and Windows reparse points, and deletes only that file (`hosts.db` along with its `-journal`). This is not secure erasure.
+- **Saving**: each save builds a brand-new SQLite database in memory and serializes it (leaving no deleted rows behind), writes it to a new VFS inode, then renames it, replacing `/hosts.db` in a single metadata commit. If the container still holds the old-format `/hosts.json`, it is converted on read, and the next save (or `convert_storage`) replaces it with `/hosts.db` in the same commit.
 
 ### SQLite
 
-使用 rusqlite 的 bundled SQLite（靜態連結，未編入 load_extension）。容器內映像以 `sqlite3_deserialize` 在記憶體開啟；讀取舊版明文 `hosts.db` 時套用相同檢查：
+Uses rusqlite's bundled SQLite (statically linked, without load_extension compiled in). The image inside the container is opened in memory with `sqlite3_deserialize`; reading a legacy plaintext `hosts.db` applies the same checks:
 
-1. 開檔前拒絕 WAL：旁邊有 `-wal`／`-shm`，或檔頭讀寫格式不是 rollback journal，就不交給 SQLite。
-2. 強化連線：DEFENSIVE、關閉 trusted_schema、停用 trigger／view、ATTACH 上限 0、secure_delete、temp_store=MEMORY、mmap_size=0、cell_size_check。
-3. `quick_check`，核對 `application_id`（`0x4D495346`，"MISF"）與 `user_version`，再把 `sqlite_schema` 與同版本遷移在記憶體重建的參考結構逐列比對；多出的 trigger、view、index 或改過的欄位定義都拒絕。
+1. Reject WAL before opening: if there is a `-wal`/`-shm` next to it, or the header's read/write format is not rollback journal, it is not handed to SQLite.
+2. Harden the connection: DEFENSIVE, trusted_schema off, triggers/views disabled, ATTACH limit 0, secure_delete, temp_store=MEMORY, mmap_size=0, cell_size_check.
+3. `quick_check`, verify `application_id` (`0x4D495346`, "MISF") and `user_version`, then compare `sqlite_schema` row by row against a reference schema rebuilt in memory by the migrations of the same version; extra triggers, views, indexes or altered column definitions are all rejected.
 
-所有 SQL 為固定語句與綁定參數。資料表（皆為 STRICT，清單以 `position` 保留順序）：
+All SQL uses fixed statements and bound parameters. Tables (all STRICT; lists keep their order with `position`):
 
-| 資料表 | 內容 |
+| Table | Contents |
 | --- | --- |
-| `hosts` | 主機欄位，含 `manager_choice`、`key_id`、`group_id`（空字串表示自動偵測／主機自帶私鑰／未分類） |
-| `check_results`、`packages` | 每台主機最近一次檢查或升級，及其套件清單 |
-| `ssh_keys` | 共用 SSH 金鑰 |
-| `host_groups` | 側欄分類名稱、順序與收合狀態 |
-| `key_slots` | LUKSbox 金鑰槽名稱 |
-| `connection_tests` | 每台主機最後一次測試連線（`package_managers` 以逗號分隔），隨主機刪除 |
-| `restart_status`、`restart_items` | 最近一次檢查或升級讀到的重啟狀態；`restart_items.kind` 為 `package`／`service`／`container`／`session`，隨檢查結果刪除 |
+| `hosts` | Host fields, including `manager_choice`, `key_id`, `group_id` (empty string means auto-detect/host's own private key/ungrouped) |
+| `check_results`, `packages` | Each host's latest check or upgrade, and its package list |
+| `ssh_keys` | Shared SSH keys |
+| `host_groups` | Sidebar group names, order and collapsed state |
+| `key_slots` | LUKSbox key slot names |
+| `connection_tests` | Each host's latest connection test (`package_managers` comma-separated), deleted with the host |
+| `restart_status`, `restart_items` | Restart status read by the latest check or upgrade; `restart_items.kind` is `package`/`service`/`container`/`session`, deleted with the check result |
 
-目前結構版本為 v6。遷移每一步一個檔案（`core/src/db_upgrade/vN_vM.rs`），`MIGRATIONS[n]` 把 vN 升到 vN+1，依序串接；新增版本只追加檔案，已發布的步驟不得修改。版本較新時拒絕開啟，不降級寫入。明文 `hosts.db` 遷移前先複製為 `hosts.v<N>.bak.db`，再於單一交易執行。容器內資料庫較舊時主機庫維持鎖定（`pending_upgrade`）並詢問：`vault_upgrade` 寫回目前版本，`vault_upgrade_cancel` 關閉容器、檔案不變。
+The current schema version is v6. Each migration step is one file (`core/src/db_upgrade/vN_vM.rs`); `MIGRATIONS[n]` upgrades vN to vN+1, and they chain in order. A new version only appends a file; released steps must not change. A newer version is refused, never downgraded and written. A plaintext `hosts.db` is first copied to `hosts.v<N>.bak.db` before migration, which then runs in a single transaction. When the database inside the container is older, the host store stays locked (`pending_upgrade`) and the user is asked: `vault_upgrade` writes it back at the current version; `vault_upgrade_cancel` closes the container and leaves the file unchanged.
 
-### LUKSbox 容器與 Passkey
+### LUKSbox container and Passkey
 
-使用 LUKSbox v0.6.1 固定 commit 的 core／format／VFS（AES-256-GCM-SIV、Argon2id 256 MiB／t=3／p=4），以函式庫直接讀寫，不掛載磁碟。密碼與 Passkey 合計最多 8 個金鑰槽，可命名、撤銷（不能撤銷最後一槽）與匯出加密備份；備份經現有 Container handle 複製密文，不覆寫既有檔案。
+Uses the core/format/VFS of a pinned commit of LUKSbox v0.6.1 (AES-256-GCM-SIV, Argon2id 256 MiB/t=3/p=4), reading and writing directly through the library without mounting a disk. Passwords and Passkeys together have at most 8 key slots, which can be named, revoked (the last slot cannot be revoked) and exported as encrypted backups; a backup copies the ciphertext through the existing Container handle and never overwrites an existing file.
 
-Passkey 只使用 `Fido2HmacSecret` 包裝槽。Windows 透過 `windows_passkey.rs` 呼叫 webauthn.dll，attachment 固定為 cross-platform，只接受外接安全金鑰、不提供 Windows Hello 等平台驗證器（一般權限的程式無法直接以 HID 存取 FIDO 裝置，因此 Windows 仍須經 webauthn.dll），每次使用新的 32-byte challenge 與合法 client JSON，依 API 版本選擇 options 並保持 UV Required；Linux 透過 libfido2 與當次 PIN 操作 CTAP2 裝置。註冊後兩次讀取 PRF 一致才寫入 header；credential ID 與 salt 隨槽保存，PIN 與 PRF 不落地，PRF 放入 zeroizing 容器。
+Passkey only uses the `Fido2HmacSecret` wrapped slot. On Windows, `windows_passkey.rs` calls webauthn.dll with attachment fixed to cross-platform, accepting only external security keys and not offering platform authenticators such as Windows Hello (ordinary-privilege programs cannot access FIDO devices directly over HID, so Windows still has to go through webauthn.dll). Each use has a new 32-byte challenge and valid client JSON, options are chosen by API version, and UV stays Required. On Linux, CTAP2 devices are driven through libfido2 with a PIN entered for that operation. After registration the PRF must read the same twice before the header is written; the credential ID and salt are stored with the slot, the PIN and PRF never touch disk, and the PRF is held in a zeroizing container.
 
-## 操作日誌與 debug 模式
+## Audit log and debug mode
 
-`core/src/audit.rs` 只接受固定的動作／結果列舉、可選的主機顯示名稱與槽號，不接受原始請求或錯誤字串；以程序內互斥與跨程序檔案鎖追加 UTC 每日 JSONL 並同步磁碟。開始紀錄寫入失敗時不執行操作；結果無法記錄時明確告知狀態可能已改變。日誌沒有防竄改或自動清理。
+`core/src/audit.rs` only accepts fixed action/result enums, an optional host display name and slot number, never raw requests or error strings. It appends to a daily UTC JSONL file under an in-process mutex and a cross-process file lock, and syncs to disk. If writing the start record fails, the operation does not run; if the result cannot be recorded, the user is told explicitly that the state may have changed. The log has no tamper protection or automatic cleanup.
 
-工作階段 LOG（`app/src/session_log.rs`）是刻意完整的紀錄，只存在記憶體、關閉程式即消失，在「設定 > LOG」匯出成明文文字檔。每次遠端操作（批次、檢查、升級、測試連線、指紋、重新開機）先寫一段以 `********` 框起的標題，例如「使用者 進行批次 APT 升級（3 台）」；每台主機的結果是一個區塊，從主機名稱開始、到 `END OF <主機名稱>` 結束，內含主機 ID、帳號@位址:埠、主機指紋、系統、待更新／已升級套件、重啟狀態、錯誤與遠端原始輸出（核心只替換其中的密碼，並移除終端控制字元）。其餘請求與回應完整記錄。只有名為 `password`、`sudo_password`、`key_passphrase`、`passphrase`、`private_key`、`pin` 的欄位在任何層級一律遮蔽；回應中的 `output` 改記長度，避免與主機區塊重複。超過 16 MiB 時捨棄最舊的紀錄；匯出寫入 `log_export` 稽核紀錄。
+The session LOG (`app/src/session_log.rs`) is a deliberately complete record that exists only in memory and disappears when the program closes; it is exported as a plaintext file from "Settings > LOG". Each remote operation (batch, check, upgrade, connection test, fingerprint, reboot) first writes a heading boxed in `********`, for example "User ran a batch APT upgrade (3 hosts)"; each host's result is a block that starts with the host name and ends with `END OF <host name>`, containing the host ID, account@address:port, host fingerprint, system, pending/upgraded packages, restart status, errors and raw remote output (the core only replaces passwords in it and removes terminal control characters). All other requests and responses are recorded in full. Only fields named `password`, `sudo_password`, `key_passphrase`, `passphrase`, `private_key` or `pin` are always masked, at any level; `output` in responses is recorded as its length to avoid duplicating the host blocks. Beyond 16 MiB the oldest records are dropped; exporting writes a `log_export` audit record.
 
-`RuntimePaths` 在啟動時解析 `--debug.dir`，以明確路徑注入偏好、日誌與 worker，不修改程序環境，失敗不回退正式資料。debug 模式只允許 loopback IP 的 SSH、禁止真實 Passkey 操作、備份限於測試目錄，UI 持續顯示 DEBUG。`--debug.allow-passkey` 須與 `--debug.dir` 同時使用，才開放實體驗證器，SSH 與備份限制不變。
+`RuntimePaths` parses `--debug.dir` at startup and injects explicit paths into preferences, logs and the worker without modifying the process environment; on failure it does not fall back to production data. Debug mode only allows SSH to loopback IPs, forbids real Passkey operations and confines backups to the test directory; the UI shows DEBUG at all times. `--debug.allow-passkey` must be used together with `--debug.dir` to enable hardware authenticators; the SSH and backup restrictions stay the same.
 
-## 中斷操作
+## Stopping operations
 
-`check`、`upgrade`、`dist_upgrade`、`batch`、`test`（`cancel::CANCELLABLE`）可以由使用者中斷；`reboot` 不行，命令一送出重新開機就已排定。
+`check`, `upgrade`, `dist_upgrade`, `batch` and `test` (`cancel::CANCELLABLE`) can be stopped by the user; `reboot` cannot, because the reboot is scheduled as soon as the command is sent.
 
-- **訊號**：`cancel::Cancel` 是 `AtomicBool` 加 `Notify`，由 worker 建立、交給 `Session::set_cancel`，UI 經 `Worker::cancel` 呼叫 `request`。worker 每處理一個請求前先 `reset`，所以上一個請求剛結束時才到的中斷不會影響下一個請求。
-- **單台操作**：`Session::handle` 以 `select!`（`biased`，同時完成時以操作結果為準）同時等待 `StorageSession::handle` 與中斷訊號。中斷時丟棄操作的 future，SSH 連線隨之關閉；升級類操作以 `batch::stopped_upgrade` 把主機存為失敗、結果未知（錯誤訊息含 `sudo dpkg --configure -a`），檢查與測試連線不寫主機庫，回傳說明已中斷的錯誤。稽核記為 `cancelled`。
-- **批次**：`batch::run` 自己監看中斷訊號，以便保留已完成的主機：中斷後 `abort_all` 執行中的工作，再收回每個工作。已完成的照常儲存與回報；被中斷的升級存為結果未知並回報，被中斷的檢查不寫主機庫；回應另含 `cancelled`（執行中被中斷的主機），`skipped` 為還沒開始的主機。稽核對 `cancelled` 與 `skipped` 的主機記為 `cancelled`。
-- **UI**：可中斷的請求執行中，狀態列顯示「中斷」。升級類操作先以 `StopDialog` 確認並說明 dpkg 可能停在半途；檢查與測試連線直接中斷。中斷的錯誤顯示在狀態列，不當作錯誤視窗。操作進行中按「鎖定」時，可中斷的請求會詢問「操作結束後鎖定」或「中斷並鎖定」，其他請求直接等它結束後鎖定（`App::lock_after`）；閒置自動鎖定仍不中斷操作。
-- **風險**：中斷與關閉程式相同，遠端命令會因連線關閉而終止（有 PTY 時收到 SIGHUP），所以升級可能停在半途。MISF 不在遠端脫離連線執行升級。
+- **Signal**: `cancel::Cancel` is an `AtomicBool` plus a `Notify`, created by the worker and passed to `Session::set_cancel`; the UI calls `request` through `Worker::cancel`. The worker calls `reset` before handling each request, so a stop that arrives just after the previous request ended does not affect the next one.
+- **Single-host operations**: `Session::handle` uses `select!` (`biased`; when both complete, the operation's result wins) to wait on `StorageSession::handle` and the stop signal at the same time. On stop, the operation's future is dropped and the SSH connection closes with it. Upgrade-type operations use `batch::stopped_upgrade` to save the host as failed with an unknown result (the error message includes `sudo dpkg --configure -a`); checks and connection tests do not write to the host store and return an error saying they were stopped. The audit log records `cancelled`.
+- **Batches**: `batch::run` watches the stop signal itself so it can keep finished hosts: after a stop it calls `abort_all` on running tasks, then collects every task. Finished hosts are saved and reported as usual; stopped upgrades are saved as unknown results and reported, and stopped checks do not write to the host store. The response also contains `cancelled` (hosts stopped while running), and `skipped` holds hosts that had not started. The audit log records `cancelled` for hosts in `cancelled` and `skipped`.
+- **UI**: while a stoppable request runs, the status bar shows "Stop". Upgrade-type operations first confirm with `StopDialog`, explaining that dpkg may be left halfway; checks and connection tests stop directly. A stop's error is shown in the status bar, not as an error dialog. Pressing "Lock" during an operation asks, for stoppable requests, "Lock when it ends" or "Stop and lock"; other requests are simply waited for before locking (`App::lock_after`). Idle auto-lock still does not stop operations.
+- **Risk**: stopping is the same as closing the program: remote commands end because the connection closes (with a PTY they receive SIGHUP), so an upgrade may be left halfway. MISF does not run upgrades detached from the connection on the remote side.
 
-## 介面與背景工作
+## UI and background work
 
-UI 把請求放入工作佇列，由背景執行緒與 Tokio runtime 執行 SSH 與磁碟操作，期間停用衝突操作。關閉程式會結束本機連線，但不能保證中止遠端已開始的套件程序。「設定」視窗以左側分類樹集中語言、外觀、偏好（再分為外觀與主機清單、安全性、批次作業）、LOG 匯出（主機庫鎖定時停用，`export_log` 也再檢查一次並記 `blocked`）與 LUKSbox 管理，並顯示程式版本（Cargo 套件版本）、主機庫格式與結構版本；容器內仍為 JSON 時提供「轉換為 SQLite 資料庫」（`convert_storage`）。偏好存在 `ui-settings.json`，以暫存檔原子替換，主機庫鎖定時也能讀寫。自動鎖定（`auto_lock_minutes`，1～1440；設定檔沒有這個鍵時預設 15 分鐘，選「永不」存為 null）由 UI 計算閒置時間：滑鼠、鍵盤、捲動、貼上等使用者輸入與互動 shell 的輸出會重新計時，worker 忙碌時也重新計時以免中斷作業；所以開著持續輸出的程式（`top`、`tail -f`）時不會自動鎖定，使用指南有說明。時間到時 UI 先結束互動 shell（記 `shell_close`）、清除主機快取、終端機與相關視窗，再送出 `vault_lock`（core 也會關閉所有 shell），稽核記為 `vault_auto_lock`。
+The UI puts requests on a work queue; a background thread and Tokio runtime run SSH and disk operations, and conflicting actions are disabled meanwhile. Closing the program ends the local connections, but cannot guarantee that package processes already started on the remote side are stopped. The "Settings" window uses a category tree on the left to gather language, appearance, preferences (further split into Appearance & host list, Security, and Batch operations), LOG export (disabled while the host store is locked; `export_log` also checks again and records `blocked`) and LUKSbox management, and shows the program version (Cargo package version), host store format and schema version; when the container still holds JSON it offers "Convert to SQLite database" (`convert_storage`). Preferences are stored in `ui-settings.json`, atomically replaced via a temporary file, and can be read and written while the host store is locked. Auto-lock (`auto_lock_minutes`, 1–1440; 15 minutes by default when the settings file has no such key; "Never" is stored as null) is timed by the UI from idle time: user input such as mouse, keyboard, scrolling and pasting, as well as interactive shell output, restarts the timer, and so does a busy worker so that work is not interrupted. So a program with continuous output (`top`, `tail -f`) keeps auto-lock from triggering; the user guide explains this. When time is up, the UI first ends interactive shells (recording `shell_close`), clears the host cache, the terminal and related windows, then sends `vault_lock` (the core also closes all shells); the audit log records `vault_auto_lock`.
 
-主視窗不使用系統標題列（`no-frame`），最上方由 `app/ui/title_bar.slint` 自繪：選單式命令、最小化／最大化／關閉；拖曳移動與邊緣縮放交給 winit 的 `drag_window`／`drag_resize_window`，關閉按鈕送出與系統關閉相同的 `CloseRequested`。頁面下方的工具視窗（終端機、套件明細、過往操作）由左側細直條切換，共用高度；工具視窗開啟時主機頁與批次頁可捲動。
+The main window does not use the system title bar (`no-frame`); the top is drawn by `app/ui/title_bar.slint`: menu-style commands and minimize/maximize/close. Dragging to move and resizing from the edges are handed to winit's `drag_window`/`drag_resize_window`, and the close button sends the same `CloseRequested` as a system close. The tool windows at the bottom of the page (Terminal, Packages, Past operations) are switched by a thin vertical strip on the left and share their height; while a tool window is open, the host page and batch page can scroll.
 
-## 測試與限制
+## Testing and limitations
 
-- 整合測試在 loopback 啟動測試 SSH 伺服器，涵蓋密碼／私鑰、指紋、連線資訊、PTY、拆包的 sudo 提示、系統偵測、APT、DNF、pacman 與 apk 的檢查／升級、套件管理器不符、混合批次、失敗處理、儲存流程，以及互動 shell 的回顯、視窗大小、結束與流量控制；不接觸真實主機。它負責程式本體的流程，真實主機上的狀況由 `sshtest/` 的容器測試負責，分工見 [開發說明](PROJECT-DEV.md#測試)。
-- 互動 shell 只在 loopback 測試伺服器上測過，尚未在真實主機上實測 `nano`、`top` 等全螢幕程式。
-- 儲存測試涵蓋未建立容器時拒絕、轉入保留原檔、鎖定與錯誤密碼、多金鑰槽、備份、密文篡改、並行開啟、WAL 與結構竄改拒絕。Passkey 以模擬驗證器測試，實體裝置依 [Passkey 實體測試](passkey-testing.md) 驗證。
-- 實機只測試過 APT；pacman 與 apk 有輸出解析的單元測試與 loopback 模擬伺服器的整合測試。
-- 除了需逐次確認的 APT `dist-upgrade` 外，不支援 full-upgrade 類操作；MISF 自己執行的仍只有固定命令，其餘交給互動 shell（使用者自行輸入，不經 MISF 確認，不記錄輸入與輸出，稽核只記開啟與結束）。
-- 不支援排程、滾動升級或 Ansible；沒有原地改密碼、主金鑰輪替或 TPM。
+- Integration tests start a test SSH server on loopback, covering password/private key, fingerprints, connection details, PTY, split sudo prompts, system detection, check/upgrade for APT, DNF, pacman and apk, package manager mismatch, mixed batches, failure handling, storage flows, and the interactive shell's echo, window size, exit and flow control; they never touch real hosts. They cover the program's own flows; behavior on real hosts is covered by the container tests in `sshtest/`. For the division of work, see [Development guide](PROJECT-DEV.md#testing).
+- The interactive shell has only been tested against the loopback test server; full-screen programs such as `nano` and `top` have not yet been tested on real hosts.
+- Storage tests cover rejection when no container exists, importing while keeping the original file, locking and wrong passwords, multiple key slots, backups, ciphertext tampering, concurrent opening, and rejection of WAL and schema tampering. Passkey is tested with a mock authenticator; physical devices are verified following [Passkey Hardware Testing](passkey-testing.md).
+- Only APT has been tested on real hosts; pacman and apk have unit tests for output parsing and integration tests against the loopback mock server.
+- Apart from APT `dist-upgrade`, which needs confirmation each time, full-upgrade-type operations are not supported. MISF itself still only runs fixed commands; everything else is left to the interactive shell (typed by the user, not confirmed by MISF, input and output not recorded, the audit log only records opening and closing).
+- No scheduling, rolling upgrades or Ansible; no in-place password change, master key rotation or TPM.

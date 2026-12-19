@@ -1,6 +1,6 @@
 # sshtest：套件管理器故障情境測試
 
-> 最後修改：2026-11-17 ｜ 基於 commit：`546e058`
+> 最後修改：2026-12-19 ｜ 基於 commit：`8f5d6d6`
 
 用真的容器測試 MISF 經 SSH 做的套件檢查與升級：升級到一半失敗、斷線、不正常的輸出、套件腳本跳出畫面或等人回答。`core/tests/workflow.rs` 的模擬 SSH 伺服器只會回傳寫好的文字；這裡跑的是真的 sshd、sudo 與套件管理器。
 
@@ -51,7 +51,7 @@ cargo test -p misf-sshtest -- --ignored
 cargo test --locked --workspace -- --include-ignored
 ```
 
-只跑一個套件管理器：`cargo test -p misf-sshtest --test apt -- --ignored`（或 `--test dnf`、`--test pacman`、`--test apk`）。只跑一類或一項：在最後加上模組或測試名稱的一部分，例如 `connection` 或 `a_cut_connection`。同一個套件管理器的單元測試與 core 整合測試要一起跑，指令見 [`docs/test/`](../docs/test/README.md) 的各份清單。
+只跑一個套件管理器：`cargo test -p misf-sshtest --test apt -- --ignored`（或 `--test dnf`、`--test pacman`、`--test apk`）。只跑一類或一項：在最後加上模組或測試名稱的一部分，例如 `connection` 或 `a_cut_connection`。同一個套件管理器的單元測試與 core 整合測試要一起跑，指令見 [`docs/zh-tw/test/`](../docs/zh-tw/test/README.md) 的各份清單（英文版在 `docs/test/`）。
 
 | 環境變數 | 作用 |
 | --- | --- |
@@ -110,4 +110,4 @@ Windows runner 不能執行 Linux 容器，所以只能放在 Linux 工作。這
 2. 在 `src/lib.rs` 加一個 `pub const ZYPPER: System`（`manager: "zypper"`，與資料夾同名）。
 3. 在 `Cargo.toml` 加 `[[test]] name = "zypper"`、`path = "zypper/main.rs"`。
 4. 在 `zypper/` 寫測試與 `README.md`；只有該管理器用得到的輔助（例如讀 rpm 狀態）放在 `zypper/support.rs`，不要放進 `src/lib.rs`。先寫一個只印出結果的探索測試觀察實際行為，再寫斷言；各管理器的「特殊行為」一節可以對照。
-5. 在上面的表格與 `docs/PROJECT-DEV-ARCH.md` 補上。
+5. 在上面的表格與 `docs/PROJECT-DEV-ARCH.md`、`docs/zh-tw/PROJECT-DEV-ARCH.md` 補上。

@@ -1,152 +1,154 @@
-# 原始碼檔案說明
+# Source File Reference
 
-> 最後修改：2026-11-26 ｜ 基於 commit：`3275ecd`
+> Last modified: 2026-12-19 | Base commit: `8f5d6d6`
 
-每個 `.rs` 檔案負責什麼。整體設計與資料流見 [架構](architecture.md)，建置與慣例見 [開發說明](PROJECT-DEV.md)。新增、改名或刪除 `.rs` 檔案時，請一併更新本文件。
+English | [繁體中文](zh-tw/PROJECT-DEV-ARCH.md)
 
-Workspace 有四個 crate：`core`（`misf-core`，核心函式庫與 JSON CLI）、`app`（`misf`，桌面 GUI）、`sshtest`（`misf-sshtest`，只有測試，不編進 app）、`third_party/LUKSbox/luksbox-fido2`（LUKSbox FIDO2 的本機相容性副本）。依賴方向是 `app` → `core` → `luksbox-fido2`，`sshtest` → `core`；`core` 不知道 UI 存在。
+What each `.rs` file is responsible for. For the overall design and data flow, see [Architecture](architecture.md); for building and conventions, see the [Developer Guide](PROJECT-DEV.md). When you add, rename or delete a `.rs` file, update this document too.
 
-## core：核心
+The workspace has four crates: `core` (`misf-core`, the core library and JSON CLI), `app` (`misf`, the desktop GUI), `sshtest` (`misf-sshtest`, tests only, not compiled into the app) and `third_party/LUKSbox/luksbox-fido2` (a local compatibility copy of LUKSbox FIDO2). Dependencies point `app` → `core` → `luksbox-fido2`, and `sshtest` → `core`; `core` does not know the UI exists.
 
-### 入口與請求
+## core: the core
 
-| 檔案 | 作用 |
+### Entry points and requests
+
+| File | Purpose |
 | --- | --- |
-| `core/src/lib.rs` | crate 根：宣告模組、禁止 `unsafe`（只有 Windows WebAuthn 例外）。`dispatch` 處理已解鎖後的主機請求：`list`、`save`、`delete`、`convert_storage`、金鑰與分類、`arrange`、`probe`、`trust`、`test`、`check`／`upgrade`／`dist_upgrade`、`batch`（交給 `batch.rs`）、`reboot`（交給 `reboot.rs`），並負責儲存時沿用伺服器端欄位。`dispatch_with` 另外接收批次觀察者。 |
-| `core/src/apt_lock.rs` | APT 鎖：`SNAPSHOT`（唯讀列出程序、`systemctl list-jobs`、`dpkg --audit`）、`diagnose` 把 apt／dpkg 程序樹分成 MISF 留下（外層 sudo 的父程序為 1）、MISF 執行中、系統自動更新與其他，找出套件腳本在等的 systemd 工作與 D 狀態程序，產生 `Fix`（取消工作、結束 dpkg 已結束的 MISF 遺留程序、`dpkg --configure -a`、重新開機）；`busy_message` 給檢查／升級前的拒絕訊息；`diagnose_host`／`fix_host` 處理 `apt_diagnose`／`apt_fix`，後者執行前重新診斷並只執行仍存在的同一個處理方式。 |
-| `core/src/reboot.rs` | 重新開機：固定命令 `shutdown -r +1`（root 直接、一般帳號經 sudo），只限已偵測為 APT 的主機；回傳主機的回覆。 |
-| `core/src/batch.rs` | 批次作業：ID 去重與上限、拒絕混合套件管理器、依請求的 `parallel` 並行（1–`PARALLEL_MAX` 32，省略時 `PARALLEL` 8）；每台完成即儲存並呼叫 `Observer::finished`，失敗時呼叫 `Observer::failed` 並在得到 `Decision`（繼續／中斷）前不開始新主機；收到 `Cancel` 時中止執行中的工作，已完成的照常儲存，被中斷的升級以 `stopped_upgrade` 存為結果未知；回應含 `results`、未執行的 `skipped` 與執行中被中斷的 `cancelled`。`Unattended` 給 CLI 與測試用。 |
-| `core/src/cancel.rs` | `Cancel`：使用者中斷的訊號（`request`／`reset`／`requested`），`CANCELLABLE` 列出可中斷的請求。 |
-| `core/src/main.rs` | JSON CLI 執行檔：從 stdin 讀一個請求或請求陣列（上限 8 MiB，zeroize 緩衝），交給 `Session`，以 `progress`／`result`／`error` 行輸出 JSON。 |
-| `core/src/session.rs` | GUI 與 CLI 共用的入口 `Session`：每個請求先寫稽核開始紀錄、套用 debug 限制（只允許 loopback SSH、禁止真實 Passkey、備份限測試目錄），再交給 `StorageSession`，最後記錄結果。`set_cancel` 接收中斷訊號：單台的檢查、升級、dist-upgrade 與測試連線在這裡以 `select!` 中斷（`stopped` 產生回應，升級存為結果未知），批次交給 `batch::run`；中斷記為 `cancelled`。 |
-| `core/src/runtime.rs` | `RuntimePaths`：解析 `--debug.dir`／`--debug.allow-passkey` 與 `MISF_DATA_DIR`，決定資料目錄。debug 設定檔不解析、不遷移正式資料目錄，失敗不回退。 |
-| `core/src/audit.rs` | 操作日誌：只接受固定的 `Action`／`Outcome` 列舉、主機顯示名稱與槽號，以檔案鎖追加到 `logs/actions-YYYY-MM-DD.jsonl`（UTC）並同步磁碟。 |
+| `core/src/lib.rs` | Crate root: declares modules and forbids `unsafe` (Windows WebAuthn is the only exception). `dispatch` handles host requests after unlocking: `list`, `save`, `delete`, `convert_storage`, keys and groups, `arrange`, `probe`, `trust`, `test`, `check` / `upgrade` / `dist_upgrade`, `batch` (handed to `batch.rs`) and `reboot` (handed to `reboot.rs`), and keeps server-side fields when saving. `dispatch_with` also takes a batch observer. |
+| `core/src/apt_lock.rs` | APT lock: `SNAPSHOT` (read-only listing of processes, `systemctl list-jobs` and `dpkg --audit`); `diagnose` splits the apt / dpkg process tree into left by MISF (the outer sudo's parent is 1), running under MISF, automatic system updates and others, finds the systemd jobs package scripts are waiting for and processes in D state, and produces `Fix` values (cancel a job, end leftover MISF processes whose dpkg has exited, `dpkg --configure -a`, reboot); `busy_message` gives the refusal message before a check / upgrade; `diagnose_host` / `fix_host` handle `apt_diagnose` / `apt_fix`, and the latter diagnoses again before running and runs only the same fix if it still applies. |
+| `core/src/reboot.rs` | Reboot: the fixed command `shutdown -r +1` (directly as root, through sudo for regular accounts), only for hosts detected as APT; returns the host's reply. |
+| `core/src/batch.rs` | Batch operations: ID deduplication and limits, refusing mixed package managers, running in parallel according to the request's `parallel` (1–`PARALLEL_MAX` 32, `PARALLEL` 8 when omitted). Each host is saved as soon as it finishes and `Observer::finished` is called; on failure, `Observer::failed` is called and no new host starts until a `Decision` (continue / stop) arrives. On `Cancel`, running work is stopped, finished hosts are saved as usual, and interrupted upgrades are saved through `stopped_upgrade` as result unknown. The response contains `results`, `skipped` for hosts not run and `cancelled` for hosts stopped while running. `Unattended` is for the CLI and tests. |
+| `core/src/cancel.rs` | `Cancel`: the user's stop signal (`request` / `reset` / `requested`); `CANCELLABLE` lists the requests that can be stopped. |
+| `core/src/main.rs` | JSON CLI executable: reads one request or an array of requests from stdin (limited to 8 MiB, zeroized buffer), hands them to `Session`, and prints JSON as `progress` / `result` / `error` lines. |
+| `core/src/session.rs` | `Session`, the entry point shared by the GUI and CLI: for each request, it first writes an audit start record and applies the debug restrictions (loopback SSH only, no real Passkeys, backups only into the test directory), then hands it to `StorageSession`, and finally records the result. `set_cancel` takes the stop signal: single-host checks, upgrades, dist-upgrades and connection tests are stopped here with `select!` (`stopped` produces the response, and an upgrade is saved as result unknown), while batches are handed to `batch::run`; a stop is recorded as `cancelled`. |
+| `core/src/runtime.rs` | `RuntimePaths`: parses `--debug.dir` / `--debug.allow-passkey` and `MISF_DATA_DIR` and decides the data directory. A debug profile never resolves or migrates the production data directory and never falls back on failure. |
+| `core/src/audit.rs` | Audit log: accepts only the fixed `Action` / `Outcome` enums, host display names and slot numbers, appends to `logs/actions-YYYY-MM-DD.jsonl` (UTC) under a file lock, and syncs to disk. |
 
-### 資料模型與儲存
+### Data model and storage
 
-| 檔案 | 作用 |
+| File | Purpose |
 | --- | --- |
-| `core/src/model.rs` | 資料結構 `Host`、`SshKey`、`HostGroup`、`Package`、`CheckResult`（`is_upgrade`）、`UpgradePlan`、`RestartStatus`、`ConnectionTest`；主機欄位驗證、`redact`（遮蔽錯誤與輸出中的密碼／位址）、`manager()`（選用或偵測到的套件管理器）、`MANAGER_CHOICES`（可手動指定的套件管理器）、`forget_unsupported`（讀取時把舊版的 BSD／YUM／pkg 設定改回 Linux 與自動偵測）、`decode_private_key`（拒絕 RSA）。 |
-| `core/src/store.rs` | `Database`（記憶體中的完整主機資料）與明文 `Store`：只在建立加密主機庫時讀取舊版 `hosts.db`／`hosts.json`，含跨程序檔案鎖與舊 JSON 解析。 |
-| `core/src/sqlite.rs` | SQLite 讀寫：開檔前拒絕 WAL、強化連線設定、`quick_check`、`application_id`／`user_version` 與結構逐列比對；`load`／`save` 在 `Database` 與資料表之間轉換；記憶體映像的序列化與 `sqlite3_deserialize`。 |
-| `core/src/vault.rs` | `StorageSession`：LUKSbox 容器的建立（含重新解鎖驗證）、密碼／Passkey 解鎖、鎖定、結構升級詢問、金鑰槽新增／命名／撤銷、加密備份、舊版明文轉入與刪除（`hosts.db`、`hosts.json`、`hosts.v<N>.bak.db` 依序逐一確認）；`hosts_for_audit` 以一次讀取取得批次稽核用的主機。處理 `storage_status` 與所有 `vault_*` 請求，解鎖後把主機請求轉給 `dispatch`。 |
-| `core/src/db_upgrade/mod.rs` | 遷移清單 `MIGRATIONS`：`MIGRATIONS[n]` 把 vN 升到 vN+1，只能追加。 |
-| `core/src/db_upgrade/v0_v1.rs` | v1：`hosts`、`check_results`、`packages`。 |
-| `core/src/db_upgrade/v1_v2.rs` | v2：`hosts.manager_choice` 與 `key_slots`（金鑰槽名稱）。 |
-| `core/src/db_upgrade/v2_v3.rs` | v3：`ssh_keys` 與 `hosts.key_id`。 |
-| `core/src/db_upgrade/v3_v4.rs` | v4：`host_groups` 與 `hosts.group_id`。 |
-| `core/src/db_upgrade/v4_v5.rs` | v5：`connection_tests`（每台主機最後一次測試連線）。 |
-| `core/src/db_upgrade/v5_v6.rs` | v6：`restart_status` 與 `restart_items`（重啟提示）。 |
+| `core/src/model.rs` | Data structures `Host`, `SshKey`, `HostGroup`, `Package`, `CheckResult` (`is_upgrade`), `UpgradePlan`, `RestartStatus` and `ConnectionTest`; host field validation, `redact` (masks passwords / addresses in errors and output), `manager()` (the chosen or detected package manager), `MANAGER_CHOICES` (package managers that can be chosen manually), `forget_unsupported` (on read, turns old BSD / YUM / pkg settings back into Linux and automatic detection) and `decode_private_key` (refuses RSA). |
+| `core/src/store.rs` | `Database` (the complete host data in memory) and the plaintext `Store`: reads the old `hosts.db` / `hosts.json` only when creating the encrypted host vault, including the cross-process file lock and old JSON parsing. |
+| `core/src/sqlite.rs` | SQLite reading and writing: refuses WAL before opening the file, hardens connection settings, `quick_check`, `application_id` / `user_version` and a row-by-row comparison of the schema; `load` / `save` convert between `Database` and the tables; serialization of the in-memory image and `sqlite3_deserialize`. |
+| `core/src/vault.rs` | `StorageSession`: LUKSbox container creation (including the re-unlock verification), password / Passkey unlock, locking, the schema upgrade prompt, adding / naming / revoking keyslots, encrypted backups, importing and deleting old plaintext data (`hosts.db`, `hosts.json` and `hosts.v<N>.bak.db`, each confirmed one at a time); `hosts_for_audit` gets the hosts for batch auditing with a single read. Handles `storage_status` and all `vault_*` requests, and after unlocking forwards host requests to `dispatch`. |
+| `core/src/db_upgrade/mod.rs` | The migration list `MIGRATIONS`: `MIGRATIONS[n]` upgrades vN to vN+1; entries can only be appended. |
+| `core/src/db_upgrade/v0_v1.rs` | v1: `hosts`, `check_results`, `packages`. |
+| `core/src/db_upgrade/v1_v2.rs` | v2: `hosts.manager_choice` and `key_slots` (keyslot names). |
+| `core/src/db_upgrade/v2_v3.rs` | v3: `ssh_keys` and `hosts.key_id`. |
+| `core/src/db_upgrade/v3_v4.rs` | v4: `host_groups` and `hosts.group_id`. |
+| `core/src/db_upgrade/v4_v5.rs` | v5: `connection_tests` (each host's last connection test). |
+| `core/src/db_upgrade/v5_v6.rs` | v6: `restart_status` and `restart_items` (restart status). |
 
-### 解鎖用的 Passkey
+### Passkeys for unlocking
 
-| 檔案 | 作用 |
+| File | Purpose |
 | --- | --- |
-| `core/src/passkey.rs` | 選擇原生驗證器（Windows WebAuthn 或 Linux libfido2），註冊時兩次讀 PRF 確認一致，並以 `Fido2HmacSecret` 槽開啟容器。 |
-| `core/src/windows_passkey.rs` | Windows `webauthn.dll` 的 FFI 轉接層（全專案唯一允許 `unsafe` 的檔案）：建立 client JSON 與隨機 challenge、依 API 版本選 options、啟用 PRF 或 hmac-secret、以 RAII 釋放原生輸出，區分參數錯誤與使用者取消。 |
+| `core/src/passkey.rs` | Chooses the native authenticator (Windows WebAuthn or Linux libfido2), reads the PRF twice during registration to confirm it matches, and opens the container with a `Fido2HmacSecret` slot. |
+| `core/src/windows_passkey.rs` | FFI adapter for Windows `webauthn.dll` (the only file in the project allowed to use `unsafe`): builds the client JSON and a random challenge, chooses options by API version, enables PRF or hmac-secret, frees native output with RAII, and tells parameter errors apart from user cancellation. |
 
-### SSH 與套件管理
+### SSH and package management
 
-| 檔案 | 作用 |
+| File | Purpose |
 | --- | --- |
-| `core/src/ssh.rs` | SSH 傳輸：`probe`（只取主機指紋，不送帳密）、`connect`（核對指紋）、`authenticate`（密碼或私鑰）、`execute`（執行一條命令、偵測 sudo 提示並最多回答一次——`count_prompts` 只掃描新資料加上前一段結尾不足一個提示長度的位元組，不重複掃描整個緩衝區、32 MiB 輸出上限；同時經 `Echo` 把命令與逐行輸出即時送給終端機）、`test_connection`（產生 `ConnectionTest`）。不含任何套件命令。 |
-| `core/src/shell.rs` | 互動 shell：`open` 登入主機、開 `xterm-256color` PTY 與 login shell，等到 PTY 與 shell 兩個回覆後才返回，再以 `tokio::spawn` 讓 `pump` 在背景雙向搬運位元組（輸出交給 `Screen`，結束時呼叫 `Screen::ended`）。`Shells` 是 worker 與 UI 共用的開啟中 shell 表（編號只增不重用），每個 shell 記錄尚未畫出的輸出量，超過 `WINDOW`（1 MiB）時 `pump` 停止讀取 channel，UI 以 `Shells::drawn` 回報後再繼續；寫入時遠端不讀，仍可被關閉要求中斷；`Input` 為按鍵位元組、視窗大小或關閉。輸入與輸出不經請求佇列，也不寫入稽核紀錄或工作階段記錄。`StorageSession` 的 `shell_open` 請求開啟 shell，`vault_lock` 先 `close_all`；debug 模式與其他遠端操作一樣只允許 loopback。 |
-| `core/src/console.rs` | 即時遠端輸出：`Console` trait（`command`／`output`，以主機 ID 區分）、不顯示的 `Silent`，以及每台主機一份的 `Echo`（帶著該主機的密碼、sudo 密碼、私鑰密語與私鑰各行，逐行遮蔽）。`Lines` 收到行尾（`\n`，或進度列用的 `\r`；跨兩段的 `\r\n` 只算一次）才送出整行，所以 ANSI 序列、UTF-8 字元與密碼不會被切開，且只掃描新進來的資料。單行超過 `LINE_LIMIT`（8 KiB）時只保留「上限＋最長密碼長度」的原始位元組，之後到行尾的資料丟棄；送出前先清理、遮蔽，再固定丟掉結尾「最長密碼長度」個字元（清理可能讓文字變短，這一步保證被切斷的半段密碼不會出現），超過上限再切到上限，並加上「（此行過長，已截斷）」。存檔的完整輸出不受影響；清理方式與 `transcript::readable_output` 相同，並移除 sudo 提示標記。`StorageSession`／`Session::set_console` 設定接收端，`dispatch_with` 傳給單台檢查／升級／dist-upgrade／重新開機與批次的每台主機；測試連線不顯示。 |
-| `core/src/transcript.rs` | 把遠端輸出轉成可讀紀錄：統一換行、移除 ANSI 與終端控制字串；`heading` 產生依顯示寬度對齊的星號框標題，供執行輸出與 LOG 分段。 |
-| `core/src/package_manager/mod.rs` | `Mode`（check／upgrade／dist_upgrade）、`Manager` 列舉與 `Commands { update, list, upgrade, dist_upgrade, simulate, preview, status }`，依管理器分派到各檔案；`manager_commands`／`package_commands` 列出確認視窗要顯示的命令；`SUDO_PROMPT` 標記。 |
-| `core/src/package_manager/detect.rs` | `DETECT` 偵測命令與 `parse_platform`：核心、發行版顯示名稱、可用的套件管理器與優先順序。 |
-| `core/src/package_manager/operation.rs` | 一台主機的檢查／升級／dist-upgrade 流程：偵測 → 選定管理器（不得與紀錄或確認內容不同）→ 更新索引 → 讀清單 →（檢查且有待更新：唯讀模擬 upgrade，找出 phasing 延後的套件）→（升級或 dist-upgrade → 再讀清單）→（有 kept back：唯讀模擬 dist-upgrade）→（APT：讀重啟狀態），選用步驟失敗不影響結果；各段輸出以星號框標題分隔，最後組成 `CheckResult`。 |
-| `core/src/package_manager/apt.rs` | APT 的固定命令（含 `DIST_UPGRADE`、唯讀的 `SIMULATE` 與檢查時用的 `PREVIEW`，以及 root 直接執行／一般帳號整段放進 sudo 的 `STATUS`／`SUDO_STATUS`）、索引更新失敗判斷、`apt list --upgradable` 解析、phasing 延後與 kept back 套件解析、`parse_plan`（`apt-get -s` 的 `Inst`／`Remv`），以及 `parse_restart`。 |
-| `core/src/package_manager/dnf.rs` | DNF 的固定命令。 |
-| `core/src/package_manager/rpm.rs` | DNF 的索引更新失敗判斷、`check-update` 退出碼（0／100）與清單解析（含換行、rpm 已安裝版本）。 |
-| `core/src/package_manager/pacman.rs` | pacman 的固定命令（`checkupdates` 檢查、`pacman -Syu` 升級）、失敗判斷、退出碼（0／2）與 `name old -> new` 解析。 |
-| `core/src/package_manager/apk.rs` | apk 的固定命令、索引警告與 `ERROR:` 的失敗判斷，以及 `apk list --upgradable` 解析。 |
+| `core/src/ssh.rs` | SSH transport: `probe` (gets only the host fingerprint, sends no credentials), `connect` (verifies the fingerprint), `authenticate` (password or private key), `execute` (runs one command, detects sudo prompts and answers at most once — `count_prompts` scans only the new data plus the bytes at the end of the previous chunk that are shorter than one prompt, never rescanning the whole buffer — with a 32 MiB output limit; it also sends the command and each output line to the terminal live through `Echo`), and `test_connection` (produces a `ConnectionTest`). Contains no package commands. |
+| `core/src/shell.rs` | Interactive shell: `open` logs in to the host, opens an `xterm-256color` PTY and a login shell, returns only after both the PTY and shell replies arrive, and then uses `tokio::spawn` to let `pump` move bytes both ways in the background (output goes to `Screen`, and `Screen::ended` is called at the end). `Shells` is the table of open shells shared by the worker and the UI (IDs only increase and are never reused). Each shell tracks how much output has not been drawn yet; past `WINDOW` (1 MiB), `pump` stops reading the channel until the UI reports through `Shells::drawn`. While writing, if the remote side is not reading, a close request can still interrupt it. `Input` is key bytes, a window size or close. Input and output bypass the request queue and are not written to audit records or the session LOG. `StorageSession`'s `shell_open` request opens a shell, and `vault_lock` calls `close_all` first; in debug mode, as with other remote operations, only loopback is allowed. |
+| `core/src/console.rs` | Live remote output: the `Console` trait (`command` / `output`, keyed by host ID), the non-displaying `Silent`, and one `Echo` per host (carrying that host's password, sudo password, key passphrase and private key lines, masked line by line). `Lines` sends a whole line only when it sees a line ending (`\n`, or the `\r` used by progress bars; a `\r\n` split across two chunks counts once), so ANSI sequences, UTF-8 characters and passwords are never split, and only incoming data is scanned. When a single line exceeds `LINE_LIMIT` (8 KiB), only "the limit + the longest password length" of raw bytes are kept and the rest up to the line ending is dropped. Before sending, the line is cleaned and masked, then a fixed "longest password length" number of characters is always dropped from the end (cleaning may shorten the text; this step guarantees that a cut-off half of a password never appears); if it still exceeds the limit, it is cut to the limit, and the marker `（此行過長，已截斷）` ("line too long, truncated") is added. The saved full output is not affected; cleaning works the same way as `transcript::readable_output`, and sudo prompt markers are removed. `StorageSession` / `Session::set_console` set the receiver, and `dispatch_with` passes it to single-host check / upgrade / dist-upgrade / reboot and to every host in a batch; connection tests are not displayed. |
+| `core/src/transcript.rs` | Turns remote output into a readable record: normalizes line endings and removes ANSI and terminal control strings; `heading` produces asterisk-framed titles aligned by display width, used to split command output and the LOG into sections. |
+| `core/src/package_manager/mod.rs` | `Mode` (check / upgrade / dist_upgrade), the `Manager` enum and `Commands { update, list, upgrade, dist_upgrade, simulate, preview, status }`, dispatched to each manager's file; `manager_commands` / `package_commands` list the commands shown in confirmation dialogs; the `SUDO_PROMPT` marker. |
+| `core/src/package_manager/detect.rs` | The `DETECT` detection command and `parse_platform`: kernel, distribution display name, available package managers and their priority. |
+| `core/src/package_manager/operation.rs` | The check / upgrade / dist-upgrade flow for one host: detect → choose the manager (must not differ from the record or from what was confirmed) → refresh indexes → read the list → (check with pending updates: read-only simulated upgrade to find packages deferred by phasing) → (upgrade or dist-upgrade → read the list again) → (kept back packages: read-only simulated dist-upgrade) → (APT: read restart status). Failures in optional steps do not affect the result; each stage's output is separated by an asterisk-framed title, and everything is assembled into a `CheckResult` at the end. |
+| `core/src/package_manager/apt.rs` | APT's fixed commands (including `DIST_UPGRADE`, the read-only `SIMULATE` and the `PREVIEW` used for checks, and `STATUS` / `SUDO_STATUS`, run directly as root or wrapped whole in sudo for regular accounts), index refresh failure detection, `apt list --upgradable` parsing, parsing of phasing-deferred and kept back packages, `parse_plan` (`Inst` / `Remv` from `apt-get -s`) and `parse_restart`. |
+| `core/src/package_manager/dnf.rs` | DNF's fixed commands. |
+| `core/src/package_manager/rpm.rs` | DNF index refresh failure detection, `check-update` exit codes (0 / 100) and list parsing (including wrapped lines and installed rpm versions). |
+| `core/src/package_manager/pacman.rs` | pacman's fixed commands (`checkupdates` for checks, `pacman -Syu` for upgrades), failure detection, exit codes (0 / 2) and `name old -> new` parsing. |
+| `core/src/package_manager/apk.rs` | apk's fixed commands, failure detection from index warnings and `ERROR:`, and `apk list --upgradable` parsing. |
 
-### 整合測試
+### Integration tests
 
-| 檔案 | 作用 |
+| File | Purpose |
 | --- | --- |
-| `core/tests/workflow.rs` | 在 loopback 啟動測試 SSH 伺服器，端到端驗證密碼／私鑰登入、指紋、PTY 與 sudo、APT／DNF 檢查與升級、失敗處理、批次、主機分類、共用金鑰，以及透過 LUKSbox 的儲存與 CLI 相容性。 |
-| `sshtest/src/lib.rs` | 套件管理器故障測試的共用框架：`System`（一個套件管理器的測試主機，映像在 `sshtest/<管理器>/docker/`）、`Container`（以 `docker` 啟動測試容器、`docker exec`）、`Relay`（MISF 與容器之間的 TCP 中繼，可斷線、凍結、恢復）、`Lab`（像 app 一樣儲存主機、信任指紋、測試連線，再以 `dispatch_with` 執行並收集即時輸出），以及各管理器通用的斷言。每個套件管理器的測試放在自己的資料夾，不放進這裡。 |
-| `sshtest/apt/main.rs` | 測試目標 `apt` 的入口（`#[ignore]`，需要 Docker），對真實 Debian／Ubuntu 容器。斷言記錄目前行為，缺口列在 `sshtest/apt/README.md`。 |
-| `sshtest/apt/support.rs` | APT 測試共用：啟動 APT 主機、`Dpkg`（dpkg 狀態、`dpkg --audit`、apt 是否仍在執行）、共用斷言。 |
-| `sshtest/apt/upgrade.rs` | 正常升級與 reboot-required、debconf 與 conffile 不詢問、kept back 與 dist-upgrade。 |
-| `sshtest/apt/failures.rs` | postinst 失敗、套件庫索引或套件檔抓不到、dpkg 被殺、鎖被佔用。 |
-| `sshtest/apt/output.rs` | 不正常的輸出、`E:` 開頭的腳本輸出、輸出中的 sudo 提示標記。 |
-| `sshtest/apt/prompts.rs` | 對話框在 `TERM=dumb` 下失敗、畫出來的對話框、等待輸入的腳本。 |
-| `sshtest/apt/connection.rs` | 升級途中斷線與網路無聲中斷。 |
-| `sshtest/dnf/main.rs` | 測試目標 `dnf` 的入口（`#[ignore]`，需要 Docker），對真實 Rocky Linux／AlmaLinux 9 容器。斷言記錄目前行為，缺口列在 `sshtest/dnf/README.md`。 |
-| `sshtest/dnf/support.rs` | DNF 測試共用：啟動 DNF 主機、`Rpm`（已安裝的版本、dnf 是否仍在執行）。 |
-| `sshtest/dnf/upgrade.rs` | 正常升級與連帶安裝相依、設定檔保留、root 不經 sudo、沒有 dist-upgrade。 |
-| `sshtest/dnf/failures.rs` | `%post`／`%pre` 失敗、相依不滿足、套件庫或套件檔抓不到、dnf 被殺、等待鎖。 |
-| `sshtest/dnf/output.rs` | 不正常的輸出、`Error:` 開頭的腳本輸出、輸出中的 sudo 提示標記。 |
-| `sshtest/dnf/prompts.rs` | 對話框在 `TERM=dumb` 下失敗、標準輸入上的問題、終端機上的對話框與問題。 |
-| `sshtest/dnf/connection.rs` | 升級途中斷線（root、sudo 加 PTY）與網路無聲中斷。 |
-| `sshtest/pacman/main.rs` | 測試目標 `pacman` 的入口（`#[ignore]`，需要 Docker），對真實 Arch Linux 容器。斷言記錄目前行為，缺口與該管理器的特殊行為列在 `sshtest/pacman/README.md`。 |
-| `sshtest/pacman/support.rs` | pacman 測試共用：啟動主機、`Pacman`（已安裝的版本、pacman 是否仍在執行、鎖檔是否存在）。 |
-| `sshtest/pacman/upgrade.rs` | 檢查不經 sudo 也不動系統資料庫、升級與連帶安裝相依、`.pacnew`、沒有 dist-upgrade。 |
-| `sshtest/pacman/failures.rs` | 套件腳本失敗、相依不滿足、套件庫或套件檔抓不到、缺 checkupdates／fakeroot、pacman 被殺後留下鎖檔、鎖被佔用。 |
-| `sshtest/pacman/output.rs` | 不正常的輸出、`error:` 開頭的腳本輸出、輸出中的 sudo 提示標記。 |
-| `sshtest/pacman/prompts.rs` | 對話框在 `TERM=dumb` 下失敗、標準輸入上的問題、終端機上的對話框與問題。 |
-| `sshtest/pacman/connection.rs` | 升級途中斷線（有無 PTY、是否經 sudo，含留下鎖檔的情況）與網路無聲中斷。 |
-| `sshtest/apk/main.rs` | 測試目標 `apk` 的入口（`#[ignore]`，需要 Docker），對真實 Alpine 容器。斷言記錄目前行為，缺口與該管理器的特殊行為列在 `sshtest/apk/README.md`。 |
-| `sshtest/apk/support.rs` | apk 測試共用：啟動主機、`Apk`（已安裝的版本、等 apk 結束）。 |
-| `sshtest/apk/upgrade.rs` | 正常升級與連帶安裝相依、`.apk-new`、免密碼 sudo、沒有 dist-upgrade。 |
-| `sshtest/apk/failures.rs` | 套件腳本失敗、相依不滿足、索引打不開或簽章不受信任、套件檔讀不到、apk 被殺、鎖被佔用。 |
-| `sshtest/apk/output.rs` | 不正常的輸出、`ERROR:` 開頭的腳本輸出、輸出中的 sudo 提示標記、標準輸入上的問題。 |
-| `sshtest/apk/prompts.rs` | 對話框開不起來、終端機上的對話框與問題。 |
-| `sshtest/apk/connection.rs` | 升級途中斷線（有無 PTY）與網路無聲中斷。 |
+| `core/tests/workflow.rs` | Starts a test SSH server on loopback and verifies end to end: password / private key login, fingerprints, PTY and sudo, APT / DNF checks and upgrades, failure handling, batches, host groups, shared keys, and storage through LUKSbox and CLI compatibility. |
+| `sshtest/src/lib.rs` | Shared framework for package manager failure tests: `System` (the test host for one package manager, with its image in `sshtest/<manager>/docker/`), `Container` (starts the test container with `docker`, `docker exec`), `Relay` (a TCP relay between MISF and the container that can disconnect, freeze and resume), `Lab` (saves hosts, trusts fingerprints and tests connections the way the app does, then runs with `dispatch_with` and collects the live output), and assertions common to all managers. Each package manager's tests go in its own folder, not here. |
+| `sshtest/apt/main.rs` | Entry point of the `apt` test target (`#[ignore]`, needs Docker), against real Debian / Ubuntu containers. Assertions record current behavior; gaps are listed in `sshtest/apt/README.md`. |
+| `sshtest/apt/support.rs` | Shared APT test code: starting an APT host, `Dpkg` (dpkg status, `dpkg --audit`, whether apt is still running), shared assertions. |
+| `sshtest/apt/upgrade.rs` | Normal upgrades and reboot-required, no debconf or conffile questions, kept back and dist-upgrade. |
+| `sshtest/apt/failures.rs` | postinst failures, unreachable repository indexes or package files, dpkg being killed, locks held by others. |
+| `sshtest/apt/output.rs` | Abnormal output, script output starting with `E:`, sudo prompt markers in the output. |
+| `sshtest/apt/prompts.rs` | Dialogs failing under `TERM=dumb`, drawn dialogs, scripts waiting for input. |
+| `sshtest/apt/connection.rs` | Disconnects during an upgrade and silent network drops. |
+| `sshtest/dnf/main.rs` | Entry point of the `dnf` test target (`#[ignore]`, needs Docker), against real Rocky Linux / AlmaLinux 9 containers. Assertions record current behavior; gaps are listed in `sshtest/dnf/README.md`. |
+| `sshtest/dnf/support.rs` | Shared DNF test code: starting a DNF host, `Rpm` (installed versions, whether dnf is still running). |
+| `sshtest/dnf/upgrade.rs` | Normal upgrades and installing dependencies along the way, keeping configuration files, root without sudo, no dist-upgrade. |
+| `sshtest/dnf/failures.rs` | `%post` / `%pre` failures, unmet dependencies, unreachable repositories or package files, dnf being killed, waiting for the lock. |
+| `sshtest/dnf/output.rs` | Abnormal output, script output starting with `Error:`, sudo prompt markers in the output. |
+| `sshtest/dnf/prompts.rs` | Dialogs failing under `TERM=dumb`, questions on standard input, dialogs and questions on the terminal. |
+| `sshtest/dnf/connection.rs` | Disconnects during an upgrade (root, and sudo with a PTY) and silent network drops. |
+| `sshtest/pacman/main.rs` | Entry point of the `pacman` test target (`#[ignore]`, needs Docker), against real Arch Linux containers. Assertions record current behavior; gaps and this manager's special behavior are listed in `sshtest/pacman/README.md`. |
+| `sshtest/pacman/support.rs` | Shared pacman test code: starting a host, `Pacman` (installed versions, whether pacman is still running, whether the lock file exists). |
+| `sshtest/pacman/upgrade.rs` | Checks without sudo that do not touch the system database, upgrades and installing dependencies along the way, `.pacnew`, no dist-upgrade. |
+| `sshtest/pacman/failures.rs` | Package script failures, unmet dependencies, unreachable repositories or package files, missing checkupdates / fakeroot, a lock file left after pacman is killed, locks held by others. |
+| `sshtest/pacman/output.rs` | Abnormal output, script output starting with `error:`, sudo prompt markers in the output. |
+| `sshtest/pacman/prompts.rs` | Dialogs failing under `TERM=dumb`, questions on standard input, dialogs and questions on the terminal. |
+| `sshtest/pacman/connection.rs` | Disconnects during an upgrade (with or without a PTY, with or without sudo, including cases that leave a lock file) and silent network drops. |
+| `sshtest/apk/main.rs` | Entry point of the `apk` test target (`#[ignore]`, needs Docker), against real Alpine containers. Assertions record current behavior; gaps and this manager's special behavior are listed in `sshtest/apk/README.md`. |
+| `sshtest/apk/support.rs` | Shared apk test code: starting a host, `Apk` (installed versions, waiting for apk to exit). |
+| `sshtest/apk/upgrade.rs` | Normal upgrades and installing dependencies along the way, `.apk-new`, passwordless sudo, no dist-upgrade. |
+| `sshtest/apk/failures.rs` | Package script failures, unmet dependencies, indexes that cannot be opened or have untrusted signatures, unreadable package files, apk being killed, locks held by others. |
+| `sshtest/apk/output.rs` | Abnormal output, script output starting with `ERROR:`, sudo prompt markers in the output, questions on standard input. |
+| `sshtest/apk/prompts.rs` | Dialogs that cannot open, dialogs and questions on the terminal. |
+| `sshtest/apk/connection.rs` | Disconnects during an upgrade (with or without a PTY) and silent network drops. |
 
-## app：桌面 GUI
+## app: the desktop GUI
 
-| 檔案 | 作用 |
+| File | Purpose |
 | --- | --- |
-| `app/build.rs` | 以 fluent 樣式編譯 `app/ui/main.slint`（debug 建置保留元件名稱供測試尋找）；Windows 建置時嵌入程式圖示與版本資訊資源；產生 `MISF_BUILD_NAME`（GitHub Actions 建置與 Release 同名，本機為 `v<Cargo 版本>`），供設定頁與 LOG 顯示版本。 |
-| `app/src/main.rs` | GUI 執行檔入口：處理 `--help`、解析 `RuntimePaths`、開啟稽核日誌、再交給 `ui::run` 開啟 Slint 視窗；release 版不開主控台視窗。 |
-| `app/src/ui/mod.rs` | 建立主視窗與設定視窗（`build`）、執行事件迴圈（`run`）、`Ctx::update` 修改狀態後以 `refresh` 把狀態推到兩個視窗；監看 winit 輸入事件供閒置自動鎖定、記錄視窗大小，並在右鍵按住時設定 `PopMenu.right-down`（`track_right_button`）；`sync_rows`／`keep_inner` 就地更新清單，避免拖曳或雙擊中的元件被重建；`capture` 功能下的截圖、`MISF_FIXTURE` 假資料與 `MISF_OPEN_MENU` 範例選單。 |
-| `app/src/ui/app.rs` | 視窗狀態 `App`（原 `ManagementApp`）與對話框資料結構：送出請求、處理背景事件與回應（`received`）、稽核與工作階段記錄、清除主機快取、閒置自動鎖定（`auto_lock`，作業中不鎖）、關閉時儲存視窗大小（`shutdown`）。只送出請求並保存結果，不直接連線或讀寫主機資料。 |
-| `app/src/ui/format.rs` | 由主機與結果產生的文字：套件管理器與系統標籤、狀態、重啟摘要、連線資訊列、可複製的命令（`copied_commands`），以及連線與重啟分頁的行資料 `Line`。 |
-| `app/src/ui/terminal.rs` | 底部終端機面板（互動 shell 分頁接在操作分頁之後，`Terminal::shells`，`current` 跨兩者計算；`App::open_shell`／`shell_opened`／`shell_ended`，結束時以 `Action::ShellClose` 記稽核；`type_into_shell` 在忙碌或鎖定時拒絕輸入；視窗大小變更送給所有開啟中的 shell；模擬器解析與繪製以 `catch_unwind` 包住，出錯只讓該 shell 失敗；`clear_host_cache` 以 `end_shells` 結束 shell、記稽核並清空終端機；worker 崩潰時 `fail_shells`）：`Terminal` 保存最近一次檢查、升級或重新開機的每台主機分頁（`TabState`：等待、執行中、完成、失敗、略過）與各自的行（每台最多 `MAX_LINES` 行，超過時一次捨棄最舊的 2000 行）。`App::send` 依請求開新的一輪並把 `App::tool` 切到終端機；`App::process_events` 每輪最多處理 `EVENT_BUDGET` 個事件（shell 輸出依位元組計），剩下的由 `drain_events` 以計時器接續；`Event::Terminal` 加入行，`BatchHost`／`Done`／worker 崩潰收尾。`push` 對同一個 `VecModel` 只追加新行，換分頁或捨棄舊行時才重建；`wire` 也處理 `ToolWindow`（`App::toggle_tool`；共用高度存在偏好設定的 `tool_height`）。 |
-| `app/src/ui/shell.rs` | 自繪標題列（`WindowChrome`：拖曳移動與邊緣縮放交給 winit 的 `drag_window`／`drag_resize_window`，關閉按鈕送出與系統關閉相同的 `CloseRequested`）、狀態列與其「過往操作」清單（`App::history`，經 `set_status`／`set_host_status`／`note_error` 記錄，進度訊息不記），主機／批次分頁切換；關閉主視窗時一併結束程式，操作進行中先以 `CloseDialog` 詢問。 |
-| `app/src/ui/sidebar.rs` | 側欄主機清單：分類與收合、搜尋、卡片內容與高度、拖曳排序（`Layout` 計算放置位置，`arrange` 送出新順序）、分類名稱對話框。 |
-| `app/src/ui/host_page.rs` | 主機頁與結果分頁：測試連線、指紋、檢查、「進階操作」選單（升級、dist-upgrade、重新開機，依主機能力停用）、「其他操作」選單（主機指紋、重新載入、編輯、刪除）、升級提示、「需要 dist-upgrade」報告。 |
-| `app/src/ui/batch.rs` | 批次作業：套件管理器選擇、可選主機、表格排序與分組標題、欄寬拖曳、拖曳欄名調整欄位順序、雙擊或右鍵開主機頁、右鍵在套件明細工具視窗（`Tool::Packages`）或視窗中顯示套件，視窗內有上一台／下一台。 |
-| `app/src/ui/editor.rs` | 主機編輯對話框與 SSH 金鑰管理對話框；從檔案匯入私鑰在借用狀態之外開啟原生檔案視窗。 |
-| `app/src/ui/vault.rs` | LUKSbox 狀態、解鎖／建立／金鑰槽管理對話框與密碼檢查、預設解鎖方式、明文副本與結構升級詢問、加密備份。 |
-| `app/src/ui/apt_lock.rs` | 套件鎖診斷視窗（`AptLockState`）：送出 `apt_diagnose`、顯示狀況與處理方式、確認步驟後送出 `apt_fix`，重新開機改開既有確認。 |
-| `app/src/ui/dialogs.rs` | 升級確認、「需要 dist-upgrade」報告、重新開機兩次確認、批次失敗詢問、主機指紋、刪除主機、分類名稱與錯誤對話框。 |
-| `app/src/ui/settings.rs` | 獨立的設定視窗：分類樹（`SettingsPage::PREFERENCES` 為「偏好設定」底下的外觀與主機清單／安全性／批次作業）、各偏好的套用與儲存、LOG 頁、關於頁（含主機庫的加密方式與檔案位置）。 |
-| `app/src/ui/remote_shell.rs` | 互動 shell 分頁的終端機模擬：每個 `ShellTab` 一個 `vt100::Parser`（5000 行歷史）；`rows` 把畫面轉成每列的樣式片段（同樣式相連、寬字元單獨一段以對齊兩格、純空白不畫）；`key_bytes` 把 Slint 按鍵轉成終端機位元組（方向鍵依 application cursor 模式、F1–F12、Ctrl 組合、Alt 前綴）；`paste_bytes` 處理換行與 bracketed paste。 |
-| `app/src/ui/logging.rs` | 工作階段記錄：請求標題、結果寫入與匯出。 |
-| `app/src/ui/tests.rs` | 狀態邏輯測試，以及用 Slint 測試後端送出實際指標與鍵盤事件的畫面測試（進階選單、批次表格雙擊、欄寬拖曳、Esc 關閉明細、懸停提示時機與位置、側欄拖曳排序、右鍵複製命令、設定樹）。 |
-| `app/ui/main.slint` | 主視窗 `AppWindow`（`no-frame`，標題列自繪）：標題列 `TopBar`（圖示、選單式的上層命令 `MenuItem`、視窗按鈕）、側欄、工作區、狀態列（`StatusBar`，只顯示最近一次結果；過往操作由 `ToolStripe` 開關），最左側的 `ToolStripe` 與側欄、工作區下方的工具視窗（`TerminalPanel`、顯示目前主機 `ResultPanel` 的 `PackagesPanel` 或停靠的 `HistoryPanel`，依 `ToolWindow.open` 一次一個；側欄與工作區包在 `clip` 的 Rectangle 內，工具視窗開啟時它們被壓縮，而不是把狀態列推出視窗；主機頁與批次頁各包在 `ScrollView` 內，內容高度取可見高度與頁面最小高度的較大者，放不下時捲動而不是被裁切；高度只在拖曳與視窗縮放時夾住，不綁定視窗高度以免佈局迴圈），以及疊在上方的對話框、進階選單、右鍵選單 `MenuOverlay` 與提示框；`run-menu` 依選單行的 `action` 執行對應操作；匯出所有 global 給 Rust。 |
-| `app/ui/theme.slint` | 配色 `Theme`、介面字型（Noto Sans TC／粗體／系統字型）、翻譯查詢 `T`（向 Rust 的語言目錄查字串）、外觀同步。 |
-| `app/ui/widgets.slint` | 共用元件：懸停提示 `HintArea`（1.5 秒後顯示命令、效果與風險；右鍵開啟 `menu` 或複製命令）、自繪右鍵選單（`MenuLine`、`PopMenu`、`MenuArea`、`MenuOverlay`：外觀與進階選單一致，不用 Slint 內建的 `ContextMenuArea`，因其外觀無法套用 Theme；`MenuArea` 疊在控制項上方，只在 `right-down` 為真時啟用，因為控制項的 `TouchArea` 會抓住所有按下事件，停用的 `TouchArea` 才會讓事件穿過）、提示框、剪貼簿、彩色按鈕、三態勾選框、對話框外框等。 |
-| `app/ui/title_bar.slint` | 自繪標題列的零件：`WindowChrome`（是否最大化與拖曳、縮放、最小化、最大化、關閉的回呼）、可拖曳且雙擊最大化的 `DragArea`、選單式文字命令 `MenuItem`、視窗按鈕 `CaptionButtons`、四邊四角的縮放把手與 1px 外框 `WindowEdges`（最大化時不顯示）。 |
-| `app/ui/tool_window.slint` | IDE 式工具視窗：`ToolWindow`（目前開啟的工具視窗與共用高度）、視窗最左側的圖示直條 `ToolStripe`（終端機、套件明細、過往操作）、可拖曳的上緣 `DockHandle` 與標題列 `DockTitle`（含收合鈕）。 |
-| `app/ui/terminal.slint` | 終端機工具視窗 `TerminalPanel` 與 `TerminalState`：每台主機一個分頁（狀態圓點；shell 分頁另有 >_ 與關閉鈕）、「開啟 Shell」、扳手（以共用右鍵選單 `PopMenu` 的 `shell-send` 動作把 MISF 攔下的 Ctrl+C／Ctrl+V／Shift+Insert 送給 shell，位元組由 `remote_shell::kept_key_bytes` 決定）、「複製」；`ShellScreen` 以等寬字型量出格寬，依面板大小回報行列數，逐列畫出 `ShellRow`／`ShellRun` 與游標，`FocusScope` 接收按鍵（Ctrl+V／Ctrl+Shift+V／Shift+Insert 或無選取時的右鍵經隱藏的多行 `TextInput` 貼上，保留換行；有選取時 Ctrl+C 或右鍵複製）；滑鼠拖曳、雙擊、三擊以格、字、行選取，範圍由 `terminal.rs` 的 `Selection` 記錄並以 vt100 的 `contents_between` 取出文字，執行紀錄分頁則以整行選取，滾輪捲動歷史；以及固定行高的 `ListView`（不換行、過長省略）；捲到底時跟著新輸出捲動，往上捲就停止跟隨。 |
-| `app/ui/sidebar.slint`、`host_page.slint`、`result_panel.slint`、`batch_page.slint`、`settings.slint`、`shell.slint` | 各頁畫面與其 global。 |
-| `app/ui/kept_back_details.slint` | dist-upgrade 報告的「詳細情況」獨立視窗（`KeptBackWindow`）與其 global `KeptBackDetails`；由 `ui/mod.rs` 的 `Ctx` 持有，內容由 `ui/dialogs.rs` 填入。 |
-| `app/ui/dialogs/*.slint` | 主機編輯、SSH 金鑰、主機庫、確認類與簡短對話框。 |
-| `app/src/session_log.rs` | 只存在記憶體的完整工作階段 LOG：操作標題（`banner`）、完整請求與回應（`mask` 只遮蔽密碼、私鑰、密語、PIN 欄位）、進度、錯誤，以及每台主機的區塊（`host`：ID、帳號@位址、指紋、套件、重啟狀態、遠端原始輸出，以 `END OF` 結束）；超過 16 MiB 捨棄最舊的；`export` 寫成文字檔。以 `Zeroizing` 保存，關閉程式即消失。 |
-| `app/src/worker.rs` | 背景執行緒與 Tokio runtime：從佇列取出請求交給 `Session`，以 `Event` 回傳進度與結果，再以 `Wake` 喚醒 UI 執行緒；`Relay` 是批次觀察者，轉送每台結果與失敗詢問，並等待 UI 經 `decisions` 送回的決定；`Screen` 是終端機接收端，把命令與輸出轉成 `Event::Terminal`，互動 shell 的原始輸出轉成 `Event::ShellOutput`、結束轉成 `Event::ShellEnded`（`Worker::shells` 讓 UI 直接把按鍵送進 shell），大量輸出只在 `Worker::terminal` 旗標未設時喚醒一次 UI（UI 讀取前清除旗標）。請求 panic 時，若該請求是升級，先把尚未回報結果的主機（單台升級的那台，或批次中 `Relay` 尚未回報的主機）以 `batch::interrupted` 存入主機庫，再送出帶有這些主機與儲存結果的 `Event::Crashed`，然後結束執行緒；`Running` 只記錄請求的 action／operation／id／ids，不保留含密碼的原始請求。UI（`App::worker_crashed`）解除忙碌、把這些主機標示為結果未知，並在錯誤中逐行列出主機名稱，存檔失敗時另外說明重啟後會遺失標示；執行緒無聲結束時只解除忙碌並顯示錯誤。 |
-| `app/src/preferences.rs` | 未加密的 `ui-settings.json`：語言、外觀、介面字型、視窗大小、主機清單顯示、批次排序／欄位／明細位置、預設解鎖方式、自動鎖定分鐘數（`AUTO_LOCK_MAX`、`AUTO_LOCK_DEFAULT`）；以暫存檔原子替換寫入。 |
-| `app/src/i18n.rs` | 語系：內嵌 `app/locales/*.json`，以 key 與 `{name}` 參數取字，缺字時回退繁體中文；測試檢查 UI 用到的 key 在兩種語言都存在且參數一致。 |
-| `app/src/theme.rs` | 外觀選項（跟隨系統／淺色／深色）與其儲存代碼。 |
+| `app/build.rs` | Compiles `app/ui/main.slint` with the fluent style (debug builds keep element names so tests can find them); on Windows builds, embeds the app icon and version information resources; generates `MISF_BUILD_NAME` (in GitHub Actions builds, the same as the Release name; locally `v<Cargo version>`) so Settings and the LOG can show the version. |
+| `app/src/main.rs` | GUI executable entry point: handles `--help`, resolves `RuntimePaths`, opens the audit log, then hands over to `ui::run` to open the Slint windows; release builds do not open a console window. |
+| `app/src/ui/mod.rs` | Builds the main window and the Settings window (`build`), runs the event loop (`run`), and after `Ctx::update` changes state, pushes it to both windows with `refresh`; watches winit input events for idle auto-lock, records window sizes, and sets `PopMenu.right-down` while the right button is held (`track_right_button`); `sync_rows` / `keep_inner` update lists in place so elements being dragged or double-clicked are not rebuilt; screenshots under the `capture` feature, `MISF_FIXTURE` fake data and the `MISF_OPEN_MENU` sample menus. |
+| `app/src/ui/app.rs` | Window state `App` (formerly `ManagementApp`) and dialog data structures: sending requests, handling background events and responses (`received`), audit and session logging, clearing the host cache, idle auto-lock (`auto_lock`, which does not lock during an operation), and saving window sizes on close (`shutdown`). It only sends requests and keeps results; it never connects or reads and writes host data directly. |
+| `app/src/ui/format.rs` | Text produced from hosts and results: package manager and system labels, status, restart summary, the connection info row, copyable commands (`copied_commands`), and `Line`, the row data for the Connection and Restart tabs. |
+| `app/src/ui/terminal.rs` | The bottom terminal panel (interactive shell tabs come after the operation tabs, `Terminal::shells`, with `current` counted across both; `App::open_shell` / `shell_opened` / `shell_ended`, recording an audit entry with `Action::ShellClose` when a shell ends; `type_into_shell` refuses input while busy or locked; window size changes are sent to every open shell; emulator parsing and drawing are wrapped in `catch_unwind`, so an error only fails that shell; `clear_host_cache` ends shells with `end_shells`, records audit entries and clears the terminal; `fail_shells` when the worker crashes): `Terminal` keeps one tab per host for the latest check, upgrade or reboot (`TabState`: waiting, running, done, failed, skipped) with its own lines (at most `MAX_LINES` lines per host; past that, the oldest 2000 lines are dropped at once). `App::send` starts a new round for a request and switches `App::tool` to the terminal; `App::process_events` handles at most `EVENT_BUDGET` events per round (shell output counted by bytes), and `drain_events` continues with the rest on a timer; `Event::Terminal` adds lines, and `BatchHost` / `Done` / a worker crash finish up. `push` only appends new lines to the same `VecModel` and rebuilds it only when switching tabs or dropping old lines; `wire` also handles `ToolWindow` (`App::toggle_tool`; the shared height is stored in the preference `tool_height`). |
+| `app/src/ui/shell.rs` | Self-drawn title bar (`WindowChrome`: moving by drag and resizing from the edges are handed to winit's `drag_window` / `drag_resize_window`, and the close button sends the same `CloseRequested` as the system close), the status bar and its Past operations list (`App::history`, recorded through `set_status` / `set_host_status` / `note_error`; progress messages are not recorded), and switching between the host and batch tabs; closing the main window also ends the program, and if an operation is running, `CloseDialog` asks first. |
+| `app/src/ui/sidebar.rs` | Sidebar host list: groups and collapsing, search, card contents and height, drag-to-reorder (`Layout` computes the drop position, `arrange` sends the new order), and the group name dialog. |
+| `app/src/ui/host_page.rs` | Host page and result tabs: connection test, fingerprint, check, the Advanced menu (upgrade, dist-upgrade, reboot, disabled according to the host's capabilities), the More menu (host fingerprint, reload, edit, delete), upgrade prompts, and the "Hosts that need a dist-upgrade" report. |
+| `app/src/ui/batch.rs` | Batch operations: package manager selection, selectable hosts, table sorting and group headings, column width dragging, reordering columns by dragging their names, opening the host page by double-click or right-click, and right-click to show packages in the Packages tool window (`Tool::Packages`) or in a window, which has Previous / Next buttons. |
+| `app/src/ui/editor.rs` | The host editor dialog and the SSH key management dialog; importing a private key from a file opens the native file dialog outside the borrowed state. |
+| `app/src/ui/vault.rs` | LUKSbox status, the unlock / create / keyslot management dialogs and password checks, the default unlock method, plaintext copy and schema upgrade prompts, and encrypted backups. |
+| `app/src/ui/apt_lock.rs` | The package lock diagnosis window (`AptLockState`): sends `apt_diagnose`, shows the situation and the possible fixes, and sends `apt_fix` after the confirmation step; reboot opens the existing confirmation instead. |
+| `app/src/ui/dialogs.rs` | Upgrade confirmation, the "Hosts that need a dist-upgrade" report, the two-step reboot confirmation, the batch failure prompt, host fingerprint, host deletion, group name and error dialogs. |
+| `app/src/ui/settings.rs` | The separate Settings window: the category tree (`SettingsPage::PREFERENCES` is Appearance & host list / Security / Batch operations under Preferences), applying and saving each preference, the LOG page, and the About page (including the host vault's encryption and file location). |
+| `app/src/ui/remote_shell.rs` | Terminal emulation for interactive shell tabs: one `vt100::Parser` (5000 lines of history) per `ShellTab`; `rows` turns the screen into styled segments per row (adjacent cells with the same style are joined, wide characters get their own segment so they align to two cells, and pure whitespace is not drawn); `key_bytes` turns Slint keys into terminal bytes (arrow keys according to application cursor mode, F1–F12, Ctrl combinations, Alt prefix); `paste_bytes` handles line endings and bracketed paste. |
+| `app/src/ui/logging.rs` | Session logging: request titles, writing results, and export. |
+| `app/src/ui/tests.rs` | State logic tests, and screen tests that send real pointer and keyboard events through the Slint testing backend (the Advanced menu, double-click in the batch table, column width dragging, Esc closing the details, hint timing and position, sidebar drag-to-reorder, right-click to copy commands, the settings tree). |
+| `app/ui/main.slint` | The main window `AppWindow` (`no-frame`, with a self-drawn title bar): the title bar `TopBar` (icon, menu-style top-level commands `MenuItem`, window buttons), the sidebar, the work area, the status bar (`StatusBar`, showing only the latest result; Past operations is toggled from the `ToolStripe`), the leftmost `ToolStripe`, and the tool window below the sidebar and work area (`TerminalPanel`, `PackagesPanel` showing the current host's `ResultPanel`, or the docked `HistoryPanel`, one at a time according to `ToolWindow.open`; the sidebar and work area are wrapped in a `clip` Rectangle, so opening a tool window compresses them instead of pushing the status bar out of the window; the host page and batch page are each wrapped in a `ScrollView` whose content height is the larger of the visible height and the page's minimum height, so content scrolls instead of being clipped when it does not fit; the height is clamped only while dragging and resizing the window, and not bound to the window height, to avoid a layout loop), plus the dialogs, Advanced menu, right-click menu `MenuOverlay` and hint boxes layered on top; `run-menu` runs the operation matching a menu line's `action`; exports all globals to Rust. |
+| `app/ui/theme.slint` | The `Theme` colors, UI fonts (Noto Sans TC / bold / system font), the translation lookup `T` (looks strings up in Rust's language catalog), and appearance sync. |
+| `app/ui/widgets.slint` | Shared components: the hover hint `HintArea` (shows the command, effect and risk after 1.5 seconds; right-click opens `menu` or copies the command), the self-drawn right-click menu (`MenuLine`, `PopMenu`, `MenuArea`, `MenuOverlay`: it looks like the Advanced menu and does not use Slint's built-in `ContextMenuArea`, whose appearance cannot follow Theme; `MenuArea` sits on top of the control and is enabled only while `right-down` is true, because a control's `TouchArea` captures every press, and only a disabled `TouchArea` lets events through), hint boxes, the clipboard, colored buttons, tri-state checkboxes, dialog frames and more. |
+| `app/ui/title_bar.slint` | Parts of the self-drawn title bar: `WindowChrome` (whether the window is maximized, and callbacks for dragging, resizing, minimizing, maximizing and closing), the draggable `DragArea` that maximizes on double-click, menu-style text commands `MenuItem`, the window buttons `CaptionButtons`, and `WindowEdges`, the resize handles on the four sides and four corners plus a 1px border (hidden when maximized). |
+| `app/ui/tool_window.slint` | IDE-style tool windows: `ToolWindow` (the open tool window and the shared height), the icon strip `ToolStripe` at the far left of the window (Terminal, Packages, Past operations), the draggable top edge `DockHandle` and the title bar `DockTitle` (with a collapse button). |
+| `app/ui/terminal.slint` | The terminal tool window `TerminalPanel` and `TerminalState`: one tab per host (status dot; shell tabs also have >_ and a close button), Open shell, the wrench (sends Ctrl+C / Ctrl+V / Shift+Insert, which MISF intercepts, to the shell through the `shell-send` action of the shared right-click menu `PopMenu`; the bytes come from `remote_shell::kept_key_bytes`), and Copy; `ShellScreen` measures the cell width with a monospace font, reports rows and columns from the panel size, draws `ShellRow` / `ShellRun` row by row plus the cursor, and receives keys in a `FocusScope` (Ctrl+V / Ctrl+Shift+V / Shift+Insert, or right-click with no selection, pastes through a hidden multi-line `TextInput`, keeping line breaks; with a selection, Ctrl+C or right-click copies); mouse drag, double-click and triple-click select by cell, word and line, the range is recorded by `Selection` in `terminal.rs` and the text is taken with vt100's `contents_between`, while command output tabs select whole lines, and the wheel scrolls the history; plus a fixed-row-height `ListView` (no wrapping, long lines elided); when scrolled to the bottom it follows new output, and scrolling up stops following. |
+| `app/ui/sidebar.slint`, `host_page.slint`, `result_panel.slint`, `batch_page.slint`, `settings.slint`, `shell.slint` | Each page's screen and its globals. |
+| `app/ui/kept_back_details.slint` | The separate "dist-upgrade details" window of the dist-upgrade report (`KeptBackWindow`) and its global `KeptBackDetails`; held by `Ctx` in `ui/mod.rs`, with content filled in by `ui/dialogs.rs`. |
+| `app/ui/dialogs/*.slint` | Host editor, SSH keys, host vault, confirmation and short dialogs. |
+| `app/src/session_log.rs` | The complete session LOG, kept only in memory: operation titles (`banner`), full requests and responses (`mask` masks only password, private key, passphrase and PIN fields), progress, errors, and each host's block (`host`: ID, account@address, fingerprint, packages, restart status, raw remote output, ending with `END OF`); past 16 MiB the oldest entries are dropped; `export` writes it as a text file. Held in `Zeroizing` and gone when the program closes. |
+| `app/src/worker.rs` | Background thread and Tokio runtime: takes requests from the queue and hands them to `Session`, returns progress and results as `Event`s, then wakes the UI thread with `Wake`. `Relay` is the batch observer; it forwards each host's result and failure prompt and waits for the decision the UI sends back through `decisions`. `Screen` is the terminal receiver; it turns commands and output into `Event::Terminal`, raw interactive shell output into `Event::ShellOutput` and the end into `Event::ShellEnded` (`Worker::shells` lets the UI send keys straight to the shell); for heavy output it wakes the UI only once while the `Worker::terminal` flag is not set (the UI clears the flag before reading). When a request panics and it is an upgrade, the hosts whose results have not been reported yet (the host of a single-host upgrade, or the hosts in a batch that `Relay` has not reported) are first saved to the host vault with `batch::interrupted`; then an `Event::Crashed` carrying those hosts and the save result is sent, and the thread exits. `Running` records only the request's action / operation / id / ids, never the raw request containing passwords. The UI (`App::worker_crashed`) clears the busy state, marks those hosts as result unknown, and lists the host names one per line in the error; if saving failed, it also explains that the marks will be lost after a restart. When the thread ends silently, the UI only clears the busy state and shows an error. |
+| `app/src/preferences.rs` | The unencrypted `ui-settings.json`: language, appearance, UI font, window sizes, host list display, batch order / columns / details position, default unlock method, and auto-lock minutes (`AUTO_LOCK_MAX`, `AUTO_LOCK_DEFAULT`); written by atomically replacing a temporary file. |
+| `app/src/i18n.rs` | Locales: embeds `app/locales/*.json` and looks strings up by key with `{name}` parameters, falling back to Traditional Chinese when a string is missing; tests check that the keys used by the UI exist in both languages with matching parameters. |
+| `app/src/theme.rs` | Appearance options (System / Light / Dark) and their stored codes. |
 
-## third_party/LUKSbox/luksbox-fido2：FIDO2 相容性副本
+## third_party/LUKSbox/luksbox-fido2: FIDO2 compatibility copy
 
-上游 LUKSbox v0.6.1 的 FIDO2 crate，只為更新依賴而做了有紀錄的本機修改（見 [`PATCHES.md`](../third_party/LUKSbox/PATCHES.md)）。除非上游更新，否則不在這裡加功能。
+The FIDO2 crate of upstream LUKSbox v0.6.1, with documented local changes made only to update dependencies (see [`PATCHES.md`](../third_party/LUKSbox/PATCHES.md)). Unless upstream changes, no features are added here.
 
-| 檔案 | 作用 |
+| File | Purpose |
 | --- | --- |
-| `build.rs` | 啟用 `hardware` 功能時尋找並連結 libfido2，以 bindgen 產生綁定。 |
-| `src/lib.rs` | crate 根與對外匯出。 |
-| `src/authenticator.rs` | `Fido2Authenticator` trait、RP ID 與 WebAuthn PRF → hmac-secret salt 的換算。 |
-| `src/error.rs` | 錯誤型別。 |
-| `src/protocol.rs` | CTAP2 hmac-secret 擴充的密碼運算（`pinUvAuthProtocol = 1`）。 |
-| `src/ffi.rs` | libfido2 FFI 綁定。 |
-| `src/hid.rs` | 以 libfido2 操作實體 USB 安全金鑰（Linux）。 |
-| `src/webauthn.rs` | Windows WebAuthn 驗證器（MISF 實際使用的是 `core/src/windows_passkey.rs`）。 |
-| `src/webauthn_paths.rs` | Windows WebAuthn 裝置路徑分類。 |
-| `src/mock.rs` | 測試用的記憶體內模擬驗證器。 |
+| `build.rs` | When the `hardware` feature is enabled, finds and links libfido2 and generates bindings with bindgen. |
+| `src/lib.rs` | Crate root and public exports. |
+| `src/authenticator.rs` | The `Fido2Authenticator` trait, the RP ID, and conversion from the WebAuthn PRF to the hmac-secret salt. |
+| `src/error.rs` | Error types. |
+| `src/protocol.rs` | Cryptographic operations for the CTAP2 hmac-secret extension (`pinUvAuthProtocol = 1`). |
+| `src/ffi.rs` | libfido2 FFI bindings. |
+| `src/hid.rs` | Operating physical USB security keys through libfido2 (Linux). |
+| `src/webauthn.rs` | Windows WebAuthn authenticator (MISF actually uses `core/src/windows_passkey.rs`). |
+| `src/webauthn_paths.rs` | Classification of Windows WebAuthn device paths. |
+| `src/mock.rs` | An in-memory mock authenticator for tests. |

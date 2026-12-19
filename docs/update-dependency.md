@@ -1,83 +1,85 @@
-# 更新依賴的步驟
+# Updating Dependencies
 
-> 最後修改：2026-12-09 ｜ 基於 commit：`58d4683`
+> Last modified: 2026-12-19 | Base commit: `8f5d6d6`
 
-本文件是實際操作清單：收到 Dependabot PR、想手動升級某個套件，或 CI 因安全公告失敗時，照這裡的步驟做。各依賴的背景、上游限制與已知例外見 [依賴更新與安全公告](dependency-updates.md)。
+English | [繁體中文](zh-tw/update-dependency.md)
 
-## 需要的工具
+This document is the hands-on checklist: follow these steps when you receive a Dependabot PR, want to upgrade a crate manually, or CI fails because of a security advisory. For the background of each dependency, upstream constraints and known exceptions, see [Dependency Updates and Security Advisories](dependency-updates.md).
+
+## Required tools
 
 ```powershell
 cargo install --locked cargo-deny
 cargo install --locked cargo-about --features cli
 ```
 
-`scripts/licenses.ps1` 會用到這兩個工具。
+`scripts/licenses.ps1` uses both tools.
 
-## Dependabot 會做什麼、不會做什麼
+## What Dependabot does and does not do
 
-- `.github/dependabot.yml` 每天檢查 Cargo 與 GitHub Actions。相容的 Cargo 更新合併成一個 `rust-compatible` 群組 PR；超出目前版本需求、必須修改 `Cargo.toml` 的升級會單獨開 PR（例如 rfd 0.17 → 0.18）。
-- 沒有設定 `target-branch`，所以 PR 只會以預設分支 `main` 為目標，`legacy-egui` 不會收到 PR。
-- Dependabot **不會**執行 `./scripts/licenses.ps1`。只要 `Cargo.lock` 有改動，PR 的 CI 一定會在授權清單檢查失敗（`licenses/THIRD_PARTY_LICENSES.html is out of date with Cargo.lock`），所以 PR 不能直接合併。
-- 因此 Cargo 的 Dependabot PR（分支 `dependabot/cargo/*`）**不跑 CI**：`build-prerelease.yml` 的建置工作以 `github.head_ref` 跳過，PR 上只會看到被略過的檢查。測試與授權檢查改在本機套用時執行（見下方步驟），推送 `main` 後再跑完整 CI。GitHub Actions 版本更新的 PR（`dependabot/github_actions/*`）照常跑 CI，用來確認新版 Action 可用。
+- `.github/dependabot.yml` checks Cargo and GitHub Actions every day. Compatible Cargo updates are combined into one `rust-compatible` group PR; upgrades beyond the current version requirement that need a `Cargo.toml` change get their own PR (for example rfd 0.17 → 0.18).
+- No `target-branch` is set, so PRs only target the default branch `main`; `legacy-egui` receives no PRs.
+- Dependabot does **not** run `./scripts/licenses.ps1`. Whenever `Cargo.lock` changes, the PR's CI is certain to fail the license list check (`licenses/THIRD_PARTY_LICENSES.html is out of date with Cargo.lock`), so the PR cannot be merged directly.
+- Therefore Cargo Dependabot PRs (branches `dependabot/cargo/*`) **do not run CI**: the build job in `build-prerelease.yml` skips them by `github.head_ref`, and the PR only shows skipped checks. Tests and the license check run instead when the update is applied locally (see the steps below), and full CI runs after pushing `main`. PRs that update GitHub Actions versions (`dependabot/github_actions/*`) run CI as usual, to confirm the new Action versions work.
 
-## 套用 Dependabot PR
+## Applying a Dependabot PR
 
-1. **看 CI**：Cargo 的 Dependabot PR 不跑 CI，直接進下一步，相容性改由本機檢查判斷。其他 PR 用 `gh pr checks <編號>`，再用 `gh run view --job <job-id> --log-failed` 看實際錯誤；若是編譯或測試失敗，先處理那個問題。
-2. **看改了什麼**：`gh pr diff <編號>`。記下 `Cargo.toml` 與 `Cargo.lock` 的每一處改動，作為之後比對的標準。
-3. **看上游變更**：0.x 次版號或大版號升級要讀發行說明（例如 `gh api repos/<owner>/<repo>/releases`），確認：
-   - 本專案用到的 API 是否有破壞性變更（用 `grep -rn "<crate>::" app/src core/src` 找使用處）。
-   - MSRV 是否高於目前的 stable 工具鏈。CI 使用 `rustup` 的 stable。
-   - 是否新增預設功能、平台後端或新的間接依賴，以及它們的授權。
-4. **在本機 `main` 套用**：
-   - 若 PR 改了 `Cargo.toml`，先手動改成相同版本。
-   - 執行 `cargo update -p <套件> --precise <版本>`；群組 PR 每個套件各跑一次。
-5. **比對鎖檔，最容易出錯的一步**：`git diff Cargo.lock`。`cargo update -p` 常會連帶重新解析無關套件，實際發生過：
-   - windows-sys／getrandom 被換成較舊版本。
-   - bindgen 的 `syn 3` 被換成 `syn 2`，導致 bindgen 編譯失敗。
+1. **Check CI**: Cargo Dependabot PRs do not run CI, so go straight to the next step; compatibility is judged by the local checks instead. For other PRs, use `gh pr checks <number>`, then `gh run view --job <job-id> --log-failed` to see the actual error; if it is a build or test failure, deal with that first.
+2. **See what changed**: `gh pr diff <number>`. Note every change to `Cargo.toml` and `Cargo.lock`; this is the reference to compare against later.
+3. **Read the upstream changes**: for a 0.x minor or major version upgrade, read the release notes (for example `gh api repos/<owner>/<repo>/releases`) and confirm:
+   - Whether APIs this project uses have breaking changes (find uses with `grep -rn "<crate>::" app/src core/src`).
+   - Whether the MSRV is newer than the current stable toolchain. CI uses `rustup`'s stable.
+   - Whether new default features, platform backends or new indirect dependencies were added, and their licenses.
+4. **Apply on local `main`**:
+   - If the PR changed `Cargo.toml`, first make the same version change by hand.
+   - Run `cargo update -p <crate> --precise <version>`; for a group PR, run it once per crate.
+5. **Compare the lockfile, the step most likely to go wrong**: `git diff Cargo.lock`. `cargo update -p` often re-resolves unrelated crates along the way; this has actually happened:
+   - windows-sys/getrandom were replaced with older versions.
+   - bindgen's `syn 3` was replaced with `syn 2`, breaking the bindgen build.
    
-   差異必須與步驟 2 記下的完全相同；多出來的改動要手動改回，或在 `Cargo.lock` 中直接照 PR 修改。如果 `git diff HEAD $(git merge-base HEAD <PR 分支>) -- Cargo.lock` 沒有差異，表示本機鎖檔和 PR 的基底相同，可以直接取用 PR 的鎖檔：`git fetch origin pull/<編號>/head:refs/pr-tmp`、`git checkout refs/pr-tmp -- Cargo.lock`，最後用 `git update-ref -d refs/pr-tmp` 刪掉暫時參照。改完執行 `cargo metadata --locked --format-version 1 > $null`，確認鎖檔與 `Cargo.toml` 一致。
-6. **重新產生授權清單**：`./scripts/licenses.ps1`。它會先跑 `cargo deny check licenses`，再用 cargo-about 產生 `licenses/THIRD_PARTY_LICENSES.html`，並把 `Cargo.lock` 的雜湊寫進 `licenses/THIRD_PARTY_LICENSES.lock-sha256`。之後若又改了 `Cargo.lock`（例如步驟 5 的修正），要再執行一次。
-7. **完整檢查**：
+   The diff must match exactly what you noted in step 2; revert any extra changes by hand, or edit `Cargo.lock` directly to match the PR. If `git diff HEAD $(git merge-base HEAD <PR branch>) -- Cargo.lock` shows no difference, the local lockfile is the same as the PR's base, and you can take the PR's lockfile directly: `git fetch origin pull/<number>/head:refs/pr-tmp`, `git checkout refs/pr-tmp -- Cargo.lock`, and finally delete the temporary ref with `git update-ref -d refs/pr-tmp`. When done, run `cargo metadata --locked --format-version 1 > $null` to confirm the lockfile is consistent with `Cargo.toml`.
+6. **Regenerate the license list**: `./scripts/licenses.ps1`. It first runs `cargo deny check licenses`, then generates `licenses/THIRD_PARTY_LICENSES.html` with cargo-about and writes the hash of `Cargo.lock` to `licenses/THIRD_PARTY_LICENSES.lock-sha256`. If `Cargo.lock` changes again afterwards (for example from the fixes in step 5), run it again.
+7. **Full checks**:
    ```powershell
    cargo deny --locked check
    cargo fmt --all -- --check
    cargo clippy --workspace --all-targets --all-features -- -D warnings
    cargo test --workspace
    ```
-   `cargo deny` 最後一行應為 `advisories ok, bans ok, licenses ok, sources ok`。
-8. **記錄並提交**：
-   - 在 `.cowork/verification/workspace-tests.md` 最上方加一筆：套用了哪些 PR、鎖檔差異、手動改回了什麼、檢查結果與未驗證項目。
-   - 只用明確路徑 `git add`，通常是 `Cargo.lock`、有改到的 `Cargo.toml`、`licenses/THIRD_PARTY_LICENSES.html`、`licenses/THIRD_PARTY_LICENSES.lock-sha256` 與驗證紀錄。
-   - commit 訊息依專案慣例：英文標題、繁體中文說明。
-9. **打包並實際試用**：`.\scripts\package.ps1`，比對 `dist\MISF\misf.exe` 與 `target\release\misf.exe` 的雜湊與修改時間。測試只涵蓋邏輯；跟介面或系統互動有關的依賴要在 app 裡實際操作，例如：
-   - rfd：匯入／匯出與 LOG 匯出的檔案對話框。
-   - russh：連線真實主機。
-   - Slint／winit：視窗、字型與輸入。
-10. **推送後關閉 PR**：本機 commit 推送到 `main` 後，Dependabot 偵測到依賴已更新，通常會自動關閉 PR；沒有關閉就手動關閉，並註明由哪個 commit 套用。推送前要先取得儲存庫擁有者同意。
+   The last line of `cargo deny` should be `advisories ok, bans ok, licenses ok, sources ok`.
+8. **Record and commit**:
+   - Add an entry at the top of `.cowork/verification/workspace-tests.md`: which PRs were applied, the lockfile diff, what was reverted by hand, check results and unverified items.
+   - Only `git add` explicit paths, usually `Cargo.lock`, any changed `Cargo.toml`, `licenses/THIRD_PARTY_LICENSES.html`, `licenses/THIRD_PARTY_LICENSES.lock-sha256` and the verification record.
+   - Commit messages follow the project convention: English subject, Traditional Chinese body.
+9. **Package and try it out**: `.\scripts\package.ps1`, then compare the hash and modification time of `dist\MISF\misf.exe` and `target\release\misf.exe`. Tests only cover logic; for dependencies that involve the UI or system interaction, actually use them in the app, for example:
+   - rfd: the file dialogs for import/export and LOG export.
+   - russh: connecting to a real host.
+   - Slint/winit: windows, fonts and input.
+10. **Close the PR after pushing**: once the local commit is pushed to `main`, Dependabot detects that the dependency has been updated and usually closes the PR automatically; if it does not, close it by hand and note which commit applied it. Get the repository owner's approval before pushing.
 
-## 手動升級套件
+## Upgrading a crate manually
 
-步驟與上面相同，只是沒有 PR 可以比對：
+The steps are the same as above, except there is no PR to compare against:
 
-- 在 `Cargo.toml` 改版本需求後，執行 `cargo update -p <套件> --precise <版本>`。
-- 用 `git diff Cargo.lock` 確認只改了該套件與它新需要的依賴；其他套件被降版或換版本就改回去。
-- 加入新的依賴屬於重大決定，要先與擁有者討論，並確認授權在 `deny.toml` 的允許清單內。
+- After changing the version requirement in `Cargo.toml`, run `cargo update -p <crate> --precise <version>`.
+- Use `git diff Cargo.lock` to confirm that only that crate and the dependencies it newly needs changed; revert any other crate that was downgraded or changed version.
+- Adding a new dependency is a major decision: discuss it with the owner first, and confirm its license is in the allow list in `deny.toml`.
 
-## 特定套件的額外工作
+## Extra work for specific crates
 
-| 套件 | 額外要做的事 |
+| Crate | Extra work |
 | --- | --- |
-| Slint | 確認授權仍含 GPL-3.0-only；確認 slint-ui/slint#13655 是否已修正，修正後移除 `widgets.slint` 的 `min-height: self.preferred-height`，且 `pages_respond_to_clicks` 仍須通過；用截圖建置檢查各頁版面。 |
-| skia-bindings（Skia） | 更新 `licenses/Skia/LICENSE` 與 `licenses/Skia/third_party/`，並依新版 Skia `DEPS` 更新 `THIRD_PARTY_NOTICES.md`（詳見 [授權清單](dependency-updates.md#授權清單)）。 |
-| russh | 不可啟用 `key-rsa`（舊名 `rsa`）功能；`cargo tree --locked -i rsa` 應找不到套件。實際連線一台主機測試。 |
-| LUKSbox／FIDO2 副本 | 保留協定測試向量與舊容器解鎖測試，並用實體驗證器測試（見 [Passkey 實體測試](passkey-testing.md)）。 |
-| winit／AccessKit 等 Slint 間接依賴 | 升級後檢查 `deny.toml` 中已知的停止維護例外是否仍需要：`cargo tree --locked -i <套件>` 找不到就移除該例外。 |
+| Slint | Confirm the license still includes GPL-3.0-only; check whether slint-ui/slint#13655 has been fixed, and once fixed remove `min-height: self.preferred-height` from `widgets.slint`, and `pages_respond_to_clicks` must still pass; check each page's layout with a screenshot build. |
+| skia-bindings (Skia) | Update `licenses/Skia/LICENSE` and `licenses/Skia/third_party/`, and update `THIRD_PARTY_NOTICES.md` according to the new Skia's `DEPS` (see [License list](dependency-updates.md#license-list)). |
+| russh | Never enable the `key-rsa` (formerly `rsa`) feature; `cargo tree --locked -i rsa` should find nothing. Test by actually connecting to a host. |
+| LUKSbox/FIDO2 copy | Keep the protocol test vectors and legacy container unlock tests, and test with a hardware authenticator (see [Passkey Hardware Testing](passkey-testing.md)). |
+| winit/AccessKit and other indirect Slint dependencies | After upgrading, check whether the known unmaintained exceptions in `deny.toml` are still needed: if `cargo tree --locked -i <crate>` finds nothing, remove that exception. |
 
-## CI 因安全公告失敗
+## CI fails because of a security advisory
 
-CI 的 `check advisories` 使用當下的 RustSec 資料庫，所以程式沒改也可能失敗。
+CI's `check advisories` uses the current RustSec database, so it can fail even when the code has not changed.
 
-1. 從 CI 紀錄或本機 `cargo deny --locked check advisories` 找到公告編號與受影響的套件。
-2. 用 `cargo tree --locked -i <套件>` 查出是誰引入的。
-3. 有修補版本：照上面的步驟升級。
-4. 沒有修補版本：評估影響範圍（哪個平台、哪項功能、是否真的會用到受影響的程式碼），**先問擁有者**，同意後才在 `deny.toml` 的 `[advisories] ignore` 加入附原因的例外，並更新 [已知的停止維護公告](dependency-updates.md#已知的停止維護公告) 表格。不要只為了讓 CI 通過就加例外。
+1. Find the advisory ID and the affected crate in the CI log, or locally with `cargo deny --locked check advisories`.
+2. Use `cargo tree --locked -i <crate>` to find what pulls it in.
+3. If there is a patched version: upgrade following the steps above.
+4. If there is no patched version: evaluate the impact (which platform, which feature, whether the affected code is actually used), **ask the owner first**, and only after approval add an exception with a reason to `[advisories] ignore` in `deny.toml`, and update the [Known unmaintained advisories](dependency-updates.md#known-unmaintained-advisories) table. Do not add exceptions just to make CI pass.

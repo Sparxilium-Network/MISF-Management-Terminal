@@ -30,8 +30,10 @@ try {
     Copy-Item -LiteralPath 'assets/fonts/OFL.txt' -Destination "$outputPath/licenses/NotoSansTC"
     Copy-Item -LiteralPath 'licenses/THIRD_PARTY_LICENSES.html' -Destination "$outputPath/licenses"
     Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md' -Destination $outputPath
-    New-Item -ItemType Directory -Path "$outputPath/docs" -Force | Out-Null
+    # English docs, with the Traditional Chinese copies the README links to under docs/zh-tw.
+    New-Item -ItemType Directory -Path "$outputPath/docs/zh-tw" -Force | Out-Null
     Get-ChildItem -LiteralPath 'docs' -Filter '*.md' -File | Copy-Item -Destination "$outputPath/docs"
+    Get-ChildItem -LiteralPath 'docs/zh-tw' -Filter '*.md' -File | Copy-Item -Destination "$outputPath/docs/zh-tw"
     New-Item -ItemType Directory -Path "$outputPath/assets/icons", "$outputPath/assets/linux" -Force | Out-Null
     Copy-Item -LiteralPath 'assets/README.md' -Destination "$outputPath/assets"
     Get-ChildItem -LiteralPath 'assets/icons' -File | Copy-Item -Destination "$outputPath/assets/icons"

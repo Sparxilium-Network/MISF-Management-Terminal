@@ -1,25 +1,27 @@
-# Passkey 實體測試
+# Passkey Hardware Testing
 
-> 最後修改：2026-11-18 ｜ 基於 commit：`83e6d98`
+> Last modified: 2026-12-19 | Base commit: `8f5d6d6`
 
-使用空的測試資料目錄與測試用驗證器。以下流程不讀取預設主機庫；`--debug.allow-passkey` 明確允許註冊真實憑證，外部 SSH 與備份限制維持啟用。不需要重設金鑰、清除 PIN 或刪除現有 Passkey。
+English | [繁體中文](zh-tw/passkey-testing.md)
+
+Use an empty test data directory and a test authenticator. The flow below does not read the default host store; `--debug.allow-passkey` explicitly allows registering real credentials, while the external SSH and backup restrictions stay active. There is no need to reset the key, clear its PIN or delete existing Passkeys.
 
 ```powershell
 .\misf.exe --debug.dir="C:\temp\misf-passkey-test" --debug.allow-passkey
 ```
 
-1. 確認畫面頂端顯示「已允許真實 Passkey 操作」。在空的資料目錄啟動後建立加密主機庫，設定一組僅用於此測試的密碼（至少 8 字元，含數字、字母、符號其中兩種）。保留它作為備援解鎖方式。
-2. 若有多支 USB 金鑰，先只插入本次測試那支。開啟「管理解鎖金鑰」→「新增 Passkey…」。MISF 只接受外接 FIDO2 安全金鑰，不支援 Windows Hello。
-3. 在 Windows 原生視窗完成註冊及接續的兩次驗證。可能多次要求觸碰或 PIN；PIN 僅輸入 Windows 視窗，勿回傳給開發者。成功後記下顯示的槽號。
-4. 按「鎖定」，以「使用 Passkey 解鎖…」及同一驗證器重新開啟主機庫。重新啟動測試 App 後再驗證一次。
-5. 如需測試備援金鑰，以備援密碼解鎖後插入另一支金鑰，註冊到另一槽，再分別驗證解鎖。
-6. 撤銷指定 Passkey 槽後，鎖定並確認該金鑰不能再解鎖目前容器，備援密碼與其他金鑰仍可用。槽撤銷不刪除驗證器端憑證，也不使舊備份失效。
+1. Confirm the top of the window shows that real Passkey is enabled ("DEBUG: real Passkey enabled"). After starting with the empty data directory, create the encrypted host store and set a password used only for this test (at least 8 characters, containing two of digits, letters and symbols). Keep it as the fallback unlock method.
+2. If you have several USB keys, plug in only the one for this test. Open "Manage unlock keys" → "Add Passkey…". MISF only accepts external FIDO2 security keys and does not support Windows Hello.
+3. Complete registration and the two verifications that follow in the native Windows dialog. You may be asked to touch the key or enter the PIN several times; enter the PIN only in the Windows dialog and never send it to the developers. On success, note the slot number shown.
+4. Press "Lock", then reopen the host store with "Unlock with Passkey…" and the same authenticator. Restart the test app and verify once more.
+5. To test a backup key, unlock with the fallback password, plug in another key, register it to another slot, then verify unlocking with each.
+6. After revoking a specific Passkey slot, lock and confirm that key can no longer unlock the current container, while the fallback password and other keys still work. Revoking a slot does not delete the credential on the authenticator, nor does it invalidate old backups.
 
-若失敗，回報發生步驟（註冊／第一次驗證／第二次驗證／重新解鎖）、驗證器品牌／型號／韌體及完整錯誤碼。新錯誤會包含 `WebAuthn API` 與 `options v` 等非敏感版本資訊。不要提供 PIN、私鑰、PRF 結果、主機資料或容器。操作日誌也不記錄這些敏感內容。
+If something fails, report the step where it happened (registration/first verification/second verification/unlocking again), the authenticator brand/model/firmware and the full error code. New errors include non-sensitive version information such as `WebAuthn API` and `options v`. Do not provide the PIN, private keys, PRF results, host data or the container. The audit log does not record this sensitive content either.
 
-`0x80090027` 表示 Windows 拒絕呼叫參數；請檢查 client JSON 是否合法、每次是否使用新 challenge，以及 options 版本與 PRF 啟用方式是否相容。
+`0x80090027` means Windows rejected the call parameters; check that the client JSON is valid, that every call uses a new challenge, and that the options version and the way PRF is enabled are compatible.
 
-一手參考：
+Primary references:
 
-- [Microsoft：WEBAUTHN_CLIENT_DATA](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/ns-webauthn-webauthn_client_data)
-- [Microsoft：API 與結構版本、PRF 參數](https://github.com/microsoft/webauthn/blob/master/webauthn.h)
+- [Microsoft: WEBAUTHN_CLIENT_DATA](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/ns-webauthn-webauthn_client_data)
+- [Microsoft: API and struct versions, PRF parameters](https://github.com/microsoft/webauthn/blob/master/webauthn.h)

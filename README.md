@@ -1,83 +1,91 @@
+<div align="center">
+
+<img src="assets/icons/misf-128.png" alt="MISF Management Terminal" width="128" height="128">
+
 # MISF Management Terminal
 
-> 最後修改：2026-11-18 ｜ 基於 commit：`b4afaf8`
+English | [繁體中文](docs/zh-tw/README.md)
 
-[GitHub 儲存庫](https://github.com/Sparxilium-Network/MISF-Management-Terminal)
+</div>
+
+> Last modified: 2026-12-19 | Base commit: `8f5d6d6`
+
+[GitHub repository](https://github.com/Sparxilium-Network/MISF-Management-Terminal)
 
 > [!WARNING]
-> **本專案仍處於開發階段，請勿用於正式環境。**
-> 相關安全保護機制尚未完善。
+> **This project is still in development. Do not use it in production.**
+> Security protections are not yet complete.
 >
-> 目前只有 **APT**（Debian／Ubuntu）在真實主機上測試過；DNF、pacman、apk 等其他功能不保證可用或安全。
+> Only **APT** (Debian/Ubuntu) has been tested on real hosts; DNF, pacman, apk and other features are not guaranteed to work or to be safe.
 
-MISF 是一個桌面程式，用來集中管理多台 Linux 伺服器的套件更新：透過 SSH 連上主機，檢查有哪些套件可以更新，並在你確認後升級。目標是讓大多數更新作業都能在 MISF 內完成，不必另外開 shell；需要手動處理時，也可以直接在 MISF 的終端機對主機開互動 shell。不需要安裝 Java、瀏覽器或另外架設管理伺服器。
+MISF is a desktop program for managing package updates on many Linux servers from one place: it connects to hosts over SSH, checks which packages can be updated, and upgrades them after you confirm. The goal is to let you do most update work inside MISF without opening a separate shell; when something needs manual handling, you can open an interactive shell on the host directly in the MISF terminal. No Java, browser or separate management server is required.
 
-- [使用指南](docs/user-guide.md)：終端機與互動 shell、批次作業、整理主機清單、設定與解鎖金鑰管理等進階用法。
-- [開發說明](docs/PROJECT-DEV.md)：給開發者的建置、架構與測試文件入口。
+- [User Guide](docs/user-guide.md): advanced use such as the terminal and interactive shell, batch operations, organizing the host list, settings and unlock key management.
+- [Developer documentation](docs/PROJECT-DEV.md): the entry point to build, architecture and test documentation for developers.
 
-## 下載與啟動
+## Download and run
 
-到 GitHub 的 [Releases](https://github.com/Sparxilium-Network/MISF-Management-Terminal/releases) 下載對應的壓縮檔：
+Download the matching archive from [Releases](https://github.com/Sparxilium-Network/MISF-Management-Terminal/releases) on GitHub:
 
-- **Windows**：`MISF-Management-Terminal-windows-x86_64.zip`，解壓後執行 `misf.exe`。
-- **Linux**：`MISF-Management-Terminal-linux-x86_64.tar.gz`，解壓後執行 `./misf`。需要圖形桌面環境。
+- **Windows**: `MISF-Management-Terminal-windows-x86_64.zip`; extract it and run `misf.exe`.
+- **Linux**: `MISF-Management-Terminal-linux-x86_64.tar.gz`; extract it and run `./misf`. A graphical desktop environment is required.
 
-目前只有預先發行版（Pre-release）。不需要安裝，解壓即可使用。
+Only pre-releases are available for now. No installation is needed; extract the archive and run it.
 
-## 開始使用
+## Getting started
 
-1. 第一次啟動時先設定解鎖密碼，建立加密主機庫（見下方「保護你的主機資料」）。
-2. 按左側的 **「+ 新增主機」**，填入名稱、位址、連接埠與帳號。
-3. 選擇登入方式：密碼、匯入私鑰檔（Ed25519 或 ECDSA，不支援 RSA），或使用「SSH 金鑰管理」中已儲存的金鑰。一般帳號可另填 sudo 密碼；留空時會沿用 SSH 密碼。
-4. 第一次連線前，按 **「其他操作」** 選 **「主機指紋」** 核對伺服器指紋並確認。之後指紋若改變，程式會直接阻擋連線，以防連到假冒的主機。
-5. 按 **「測試連線」**，程式會自動辨識作業系統與套件管理器，例如「Ubuntu 26.04 · APT」。這次連線用的加密方式、主機金鑰與登入方式會記在主機下方的 **「連線資訊」** 分頁，失敗時也會保留失敗前取得的資訊。
-6. 按 **「偵測並檢查更新」** 取得可更新的套件清單。檢查不會安裝任何東西。
-7. 確認清單後按 **「進階操作」** 選 **「套件升級…」**，勾選了解風險後執行。結果會列出已升級的套件與仍待更新的套件。
+1. On first launch, set an unlock password to create the encrypted host vault (see "Protecting your host data" below).
+2. Select **+ Add host** on the left and enter the name, address, port and account.
+3. Choose how to log in: a password, an imported private key file (Ed25519 or ECDSA; RSA is not supported), or a key already saved in **SSH keys**. For a regular account you can also enter a sudo password; if left blank, the SSH password is used.
+4. Before the first connection, open **More** and choose **Host fingerprint** to check and confirm the server's fingerprint. If the fingerprint changes later, the program blocks the connection outright, so you do not connect to an impostor host.
+5. Select **Test connection**. The program detects the operating system and package manager automatically, for example "Ubuntu 26.04 · APT". The encryption, host key and login method used for this connection are recorded in the **Connection** tab below the host; if the connection fails, the information obtained before the failure is kept as well.
+6. Select **Detect & check updates** to get the list of packages that can be updated. A check never installs anything.
+7. After reviewing the list, open **Advanced** and choose **Package upgrade…**, tick the box acknowledging the risk, and run it. The result lists the packages that were upgraded and the packages that still have updates.
 
-滑鼠停在會連線或使用 sudo 的按鈕上約 1.5 秒，會顯示實際要執行的命令與風險說明；按右鍵選「複製將執行的命令」可複製這些命令。
+Hover over a button that connects to a host or uses sudo for about 1.5 seconds to see the exact commands it will run and a description of the risk; right-click and choose "Copy the commands to run" to copy them.
 
-檢查與升級時，底部的 **「終端機」** 會即時顯示遠端執行的命令與輸出。需要自己在主機上下命令時（例如用 `nano` 改設定檔），按終端機的 **「開啟 Shell」**，詳見[使用指南](docs/user-guide.md#互動-shell)。
+During checks and upgrades, the **Terminal** at the bottom shows the commands run on the remote host and their output in real time. When you need to run commands on the host yourself (for example, editing a configuration file with `nano`), select **Open shell** in the terminal; see the [User Guide](docs/user-guide.md#interactive-shell) for details.
 
 > [!CAUTION]
-> 升級會直接修改遠端系統，無法自動復原；更新核心後需自行重新開機。建議先在一台測試主機上試，也避免同一叢集的所有節點同時升級。
+> Upgrades change the remote system directly and cannot be rolled back automatically; after a kernel update you must reboot the host yourself. Try upgrades on a test host first, and avoid upgrading every node of the same cluster at once.
 
-### 支援的系統
+### Supported systems
 
-| 系統 | 套件管理器 | 支援程度 | 實機測試 |
+| System | Package manager | Support | Tested on real hosts |
 | --- | --- | --- | --- |
-| Debian、Ubuntu | APT | 檢查與升級 | 已測試 |
-| Fedora、RHEL 8 以上 | DNF | 檢查與升級 | 未測試，不保證可用或安全 |
-| Arch Linux | pacman | 檢查與升級（主機需安裝 pacman-contrib 與 fakeroot） | 未測試，不保證可用或安全 |
-| Alpine Linux | apk | 檢查與升級（一般帳號需安裝 sudo） | 未測試，不保證可用或安全 |
-| 其他 Linux | — | 只支援連線測試 | 未測試 |
+| Debian, Ubuntu | APT | Check and upgrade | Tested |
+| Fedora, RHEL 8 and later | DNF | Check and upgrade | Not tested; not guaranteed to work or to be safe |
+| Arch Linux | pacman | Check and upgrade (the host needs pacman-contrib and fakeroot) | Not tested; not guaranteed to work or to be safe |
+| Alpine Linux | apk | Check and upgrade (regular accounts need sudo installed) | Not tested; not guaranteed to work or to be safe |
+| Other Linux | — | Connection test only | Not tested |
 
-只支援 Linux 主機；YUM（CentOS 7 等）與 BSD 已不再支援。程式會自動偵測套件管理器；若同一台主機裝了多種，可在「其他操作 > 編輯主機」手動指定。
+Only Linux hosts are supported; YUM (CentOS 7 and similar) and BSD are no longer supported. The program detects the package manager automatically; if a host has more than one installed, you can choose one manually in "More > Edit host".
 
-要一次檢查或升級多台主機、用分類整理主機清單，或調整外觀與預設解鎖方式，請見 [使用指南](docs/user-guide.md)。
+To check or upgrade several hosts at once, organize the host list into groups, or change the appearance and default unlock method, see the [User Guide](docs/user-guide.md).
 
-## 保護你的主機資料：LUKSbox 加密
+## Protecting your host data: LUKSbox encryption
 
-主機的位址、帳號、密碼與私鑰**一律加密**存在 LUKSbox 主機庫，不提供未加密模式。
+Host addresses, accounts, passwords and private keys are **always encrypted** in the LUKSbox host vault. There is no unencrypted mode.
 
-1. 第一次啟動時，程式會先要求建立加密主機庫，建立前無法新增或檢視任何主機。
-2. 解鎖密碼至少 8 個字元，且要包含數字、字母、符號其中至少兩種（例如 `abcd1234`，不一定要有符號）。空白只算長度，不算任何一種。之後新增的備援密碼也套用相同規則；既有的密碼仍可照常解鎖。
-3. 若資料夾裡有舊版留下的未加密 `hosts.db`（或更早的 `hosts.json`），其中的主機會一併轉入加密主機庫。驗證可以解鎖後，程式會詢問是否刪除原本的明文檔案；舊版升級資料庫結構時留下的明文備份 `hosts.v<N>.bak.db` 也會逐一列出詢問。
-4. 之後每次啟動都要先解鎖；按「鎖定」可隨時鎖上。閒置 15 分鐘後會自動鎖定，可在「設定 > 偏好設定 > 安全性」調整或關閉。
-5. 建議新增一組備援密碼或 Passkey，並匯出加密備份，步驟見 [使用指南](docs/user-guide.md#解鎖金鑰與備份)。
+1. On first launch, the program asks you to create the encrypted host vault first; you cannot add or view any host until it exists.
+2. The unlock password must be at least 8 characters and contain at least two of digits, letters and symbols (for example `abcd1234`; a symbol is not required). Spaces count toward the length but not as any of the kinds. Backup passwords added later follow the same rule; existing passwords still unlock as before.
+3. If the folder contains an unencrypted `hosts.db` left by an older version (or the even older `hosts.json`), its hosts are moved into the encrypted host vault. After verifying that the vault unlocks, the program asks whether to delete the original plaintext file; plaintext backups `hosts.v<N>.bak.db` left when older versions upgraded the database schema are also listed one by one for you to decide.
+4. From then on, you must unlock on every launch; select "Lock" to lock at any time. The vault locks automatically after 15 minutes of inactivity; you can change or turn this off in "Settings > Preferences > Security".
+5. We recommend adding a backup password or Passkey and exporting an encrypted backup; see the [User Guide](docs/user-guide.md#unlock-keys-and-backups) for the steps.
 
 > [!IMPORTANT]
-> 遺失所有密碼與 Passkey 就**無法復原**資料。請保留一組可取回的備援密碼。撤銷金鑰或更改金鑰後，請重新匯出備份；舊備份仍可用舊金鑰開啟。
+> If you lose every password and Passkey, the data **cannot be recovered**. Keep a backup password you can retrieve. After revoking or changing keys, export the backup again; old backups can still be opened with the old keys.
 
-加密只保護「尚未解鎖」的檔案，無法保護已遭入侵的電腦。
+Encryption only protects files that are "not unlocked"; it cannot protect a computer that has already been compromised.
 
-## 資料存放位置
+## Where data is stored
 
-所有資料都放在使用者目錄下的 `.misf-management` 資料夾，完整路徑顯示在「設定 › 關於」。
+All data is kept in the `.misf-management` folder in your user directory; the full path is shown in "Settings › About".
 
-- 主機庫：`hosts.lbx`（LUKSbox 加密）。舊版的未加密 `hosts.db` 只會在建立加密主機庫時讀取一次並轉入，之後不再使用。
-- 偏好設定：`ui-settings.json`。只存語言、外觀、視窗大小等，不含任何帳密，即使主機庫加密也不會被加密。
-- 操作紀錄：`logs/`。記錄你做了哪些操作及結果，只含主機的顯示名稱，不含 IP、帳號、密碼或遠端輸出。紀錄不會自動清理。請勿在主機名稱中填入敏感資訊。
+- Host vault: `hosts.lbx` (LUKSbox encrypted). An unencrypted `hosts.db` from an older version is read only once, when the encrypted host vault is created, to move its hosts over, and is not used after that.
+- Preferences: `ui-settings.json`. It only stores language, appearance, window size and similar settings, contains no credentials, and is not encrypted even though the host vault is.
+- Activity log: `logs/`. It records which operations you performed and their results, and contains only the hosts' display names: no IPs, accounts, passwords or remote output. The log is never cleaned up automatically. Do not put sensitive information in host names.
 
-## 授權
+## License
 
-本專案以 AGPL-3.0 授權，全文見 [`LICENSE`](LICENSE)；第三方授權見 `THIRD_PARTY_NOTICES.md` 與 `licenses/`。
+This project is licensed under AGPL-3.0; see [`LICENSE`](LICENSE) for the full text. Third-party licenses are in `THIRD_PARTY_NOTICES.md` and `licenses/`.

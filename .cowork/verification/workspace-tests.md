@@ -1,5 +1,12 @@
 # 全工作區檢查結果
 
+## 2026-12-19（雙語文件，分支 `dev`，基於 `8f5d6d6`）
+
+- README 與 `docs/`（含 `docs/test/`）改為英文為主、繁中在 `docs/zh-tw/`，版面比照 ABMPT-TestDummy；決策見 `decisions/agent-rules-location.md`。
+- 檢查：以腳本走過根目錄 README、`docs/` 全部與 `sshtest/` 的 README，所有相對連結的目標都存在，`#` 錨點都對得到目標檔的標題（GitHub slug 規則），0 個錯誤。
+- 英文檔的行數與繁中版相同、皆為 CRLF。英文檔中剩下的中文只有語言切換連結、程式寫死的字串（`[已隱藏]`、`（此行過長，已截斷）`、`繁體中文（台灣）`）與連到繁中 sshtest 說明的錨點。
+- 未驗證：GitHub 網頁上的實際顯示（置中圖示、callout），要推送後才看得到。
+
 ## 2026-12-19（依賴更新，分支 `dev`，基於 `07f01f6`）
 
 - 涵蓋 Dependabot PR #19（chrono 0.4.46、serde 1.0.230、tokio 1.54.2、rand 0.10.5）與 #18（rusqlite 0.43 → 0.44）；#15（windows 0.101）依使用者決定維持暫緩，Slint 1.19.1 仍用 windows 0.62.2。

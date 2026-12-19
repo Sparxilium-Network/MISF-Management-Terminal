@@ -1,18 +1,20 @@
-# DNF 測試清單
+# DNF Test List
 
-> 最後修改：2026-11-17 ｜ 基於 commit：`546e058`
+> Last modified: 2026-12-19 | Base commit: `8f5d6d6`
 
-與 DNF（Rocky Linux、AlmaLinux 等 Enterprise Linux 9）有關的所有測試。選取參數的說明見 [總覽](README.md)；映像、測試套件與缺口的細節見 [`sshtest/dnf/README.md`](../../sshtest/dnf/README.md)。
+English | [繁體中文](../zh-tw/test/dnf-test.md)
 
-## 怎麼跑
+All tests related to DNF (Enterprise Linux 9, such as Rocky Linux and AlmaLinux). For the selection arguments, see the [overview](README.md); for details on the images, the test suite and the gaps, see [`sshtest/dnf/README.md`](../../sshtest/dnf/README.md).
+
+## How to run
 
 ```powershell
-# 單元測試（8 項：DNF 專屬 3 項，加上涵蓋所有套件管理器的 5 項）
+# Unit tests (8: 3 DNF-specific plus 5 shared)
 cargo test -p misf-core --lib -- package_manager::dnf package_manager::rpm package_manager::tests package_manager::operation package_manager::detect
 ```
 
 ```powershell
-# core 整合測試（6 項，約 1 秒）
+# core integration tests (6, about 1 second)
 $dnf = @(
   'sudo_dnf_upgrade_parses_wrapped_rows_and_reports_held_back_packages'
   'recorded_manager_mismatch_and_unsupported_systems_never_touch_packages'
@@ -25,84 +27,84 @@ cargo test -p misf-core --test workflow -- --exact @dnf
 ```
 
 ```powershell
-# 真實主機（22 項，要 Docker；不含慢速測試約 45 秒）
+# Real hosts (22, Docker required; about 45 seconds without slow tests)
 cargo test -p misf-sshtest --test dnf -- --ignored
 ```
 
-基底映像預設 `rockylinux/rockylinux:9`，改用 AlmaLinux：`$env:MISF_SSHTEST_DNF_BASE = 'almalinux:9'`。Fedora（dnf5）目前不能用，原因見 sshtest 說明的 GAP 11。
+The base image defaults to `rockylinux/rockylinux:9`. To use AlmaLinux: `$env:MISF_SSHTEST_DNF_BASE = 'almalinux:9'`. Fedora (dnf5) cannot be used for now; see GAP 11 in the sshtest documentation for why.
 
-## 單元測試
+## Unit tests
 
-DNF 的清單解析放在 `rpm.rs`，`dnf.rs` 只有命令。
+DNF list parsing is in `rpm.rs`; `dnf.rs` contains only the commands.
 
-| 檔案 | 測試 | 驗證什麼 |
+| File | Test | What it verifies |
 | --- | --- | --- |
-| `core/src/package_manager/dnf.rs` | `listings_print_the_marker_the_parser_splits_on` | 兩個清單命令（root 與 sudo）都印出解析器用來分段的已安裝版本標記 |
-| `core/src/package_manager/rpm.rs` | `rows_survive_wrapping_and_obsoletes_and_pick_installed_versions` | `check-update` 被折行的長名稱、`Obsoleting Packages` 區段都能正確解析，目前版本取自已安裝清單；缺少標記或有 `Error:` 行時判為無法解析 |
-| | `skipped_repositories_and_exit_codes` | `Ignoring repositories`、`Failed to download metadata` 判為索引更新失敗；`check-update` 的退出碼 0 與 100 都算列出成功 |
+| `core/src/package_manager/dnf.rs` | `listings_print_the_marker_the_parser_splits_on` | Both list commands (root and sudo) print the installed-version marker the parser uses to split sections |
+| `core/src/package_manager/rpm.rs` | `rows_survive_wrapping_and_obsoletes_and_pick_installed_versions` | Long names wrapped by `check-update` and the `Obsoleting Packages` section are parsed correctly, with the current version taken from the installed list; a missing marker or an `Error:` line makes the output unparseable |
+| | `skipped_repositories_and_exit_codes` | `Ignoring repositories` and `Failed to download metadata` are judged as a failed index update; `check-update` exit codes 0 and 100 both count as a successful listing |
 
-另有涵蓋所有套件管理器的 5 項，見 [總覽的共用測試](README.md#涵蓋所有套件管理器的單元測試)。
+There are also 5 tests covering all package managers; see [the overview's shared tests](README.md#unit-tests-covering-all-package-managers).
 
-## core 整合測試（`core/tests/workflow.rs`）
+## core integration tests (`core/tests/workflow.rs`)
 
-用 loopback 模擬 SSH 伺服器與 Rocky Linux 9.5 主機（`DNF_HOST`）。後三項同時測 APT 或 apk，也列在對應的清單。
+These use a loopback mock SSH server and a Rocky Linux 9.5 host (`DNF_HOST`). The last three also test APT or apk and are listed in the corresponding lists too.
 
-| 測試 | 驗證什麼 |
+| Test | What it verifies |
 | --- | --- |
-| `sudo_dnf_upgrade_parses_wrapped_rows_and_reports_held_back_packages` | 經 sudo 升級：解析折行的套件列，回報已升級與留下的套件；索引更新、兩次清單與升級都經 sudo 與 PTY；完全不執行 apt 命令 |
-| `recorded_manager_mismatch_and_unsupported_systems_never_touch_packages` | 紀錄是 apt 但偵測到 dnf 時拒絕並要求重新測試連線；只有 yum 的 CentOS 7 回報不支援；兩者都只執行偵測 |
-| `batches_reject_mixed_or_undetected_package_managers` | 批次裡 APT 與 DNF 主機混在一起、或有尚未偵測的主機時拒絕；只有 DNF 主機的批次可以檢查並保存結果 |
-| `chosen_package_manager_overrides_detection_only_when_installed` | DNF 主機上選了沒安裝的 apt 時拒絕，只執行偵測（前半段是 apk，見 [apk 清單](apk-test.md)） |
-| `dist_upgrade_runs_only_its_own_command_and_clears_kept_back_packages` | 後半段：DNF 主機沒有 dist-upgrade，在動到套件前停止（前半段是 APT） |
-| `reboot_runs_one_fixed_command_and_only_on_apt_hosts` | 後半段：DNF 主機不能從 MISF 重新開機（前半段是 APT） |
+| `sudo_dnf_upgrade_parses_wrapped_rows_and_reports_held_back_packages` | Upgrade through sudo: parses wrapped package rows and reports upgraded and remaining packages; the index update, both listings and the upgrade go through sudo with a PTY; no apt command runs at all |
+| `recorded_manager_mismatch_and_unsupported_systems_never_touch_packages` | When the record says apt but dnf is detected, the run is refused and asks for the connection to be tested again; CentOS 7 with only yum is reported as unsupported; both run detection only |
+| `batches_reject_mixed_or_undetected_package_managers` | A batch mixing APT and DNF hosts, or containing a host not yet detected, is refused; a batch of only DNF hosts can be checked and its results saved |
+| `chosen_package_manager_overrides_detection_only_when_installed` | Choosing apt on a DNF host where it is not installed is refused, and only detection runs (the first half is apk; see the [apk list](apk-test.md)) |
+| `dist_upgrade_runs_only_its_own_command_and_clears_kept_back_packages` | Second half: a DNF host has no dist-upgrade and stops before touching packages (the first half is APT) |
+| `reboot_runs_one_fixed_command_and_only_on_apt_hosts` | Second half: a DNF host cannot be rebooted from MISF (the first half is APT) |
 
-## 真實主機（`sshtest/dnf/`）
+## Real hosts (`sshtest/dnf/`)
 
-真的 sshd、sudo、dnf 與 rpm。帳號欄：`Admin` 經要密碼的 sudo，`Root` 直接執行，`Deploy` 經免密碼 sudo。GAP 欄是測試裡斷言的缺口，編號只在 DNF 內有效，內容見 [`sshtest/dnf/README.md`](../../sshtest/dnf/README.md#測試發現的缺口)。
+Real sshd, sudo, dnf and rpm. Account column: `Admin` goes through sudo with a password, `Root` runs directly, `Deploy` goes through passwordless sudo. The GAP column lists gaps asserted in the tests; the numbers are valid only within DNF, and their details are in [`sshtest/dnf/README.md`](../../sshtest/dnf/README.md#測試發現的缺口).
 
-### `upgrade.rs`：正常升級
+### `upgrade.rs`: normal upgrades
 
-| 測試 | 情境與驗證 | 帳號 | GAP |
+| Test | Scenario and verification | Account | GAP |
 | --- | --- | --- | --- |
-| `a_clean_upgrade_through_sudo_reports_packages_and_keeps_changed_config` | 基準：檢查、升級、連帶安裝相依；管理者改過的設定檔保留，新版存成 `.rpmnew` | Admin | |
-| `root_upgrades_without_sudo_or_a_terminal_and_has_no_dist_upgrade` | root 不經 sudo、不用 PTY；DNF 沒有 dist-upgrade | Root | |
+| `a_clean_upgrade_through_sudo_reports_packages_and_keeps_changed_config` | Baseline: check, upgrade, installing dependencies along the way; config files changed by the administrator are kept, and the new version is saved as `.rpmnew` | Admin | |
+| `root_upgrades_without_sudo_or_a_terminal_and_has_no_dist_upgrade` | root does not use sudo or a PTY; DNF has no dist-upgrade | Root | |
 
-### `failures.rs`：半途失敗或沒開始
+### `failures.rs`: failing midway or not starting
 
-| 測試 | 情境與驗證 | 帳號 | GAP |
+| Test | Scenario and verification | Account | GAP |
 | --- | --- | --- | --- |
-| `a_failing_post_script_is_only_a_line_in_the_output` | `%post` 失敗仍存成成功，只在輸出留一行 | Admin | 1 |
-| `a_failing_pre_script_fails_the_upgrade_and_the_package_is_offered_again` | `%pre` 失敗：交易做到一半，失敗的套件再檢查時仍待更新 | Admin、Root | |
-| `one_package_that_cannot_be_installed_blocks_every_upgrade` | 一個套件相依不滿足，整次升級都不做 | Admin | |
-| `a_broken_repository_stops_before_anything_is_listed_or_installed` | 套件庫中繼資料抓不到，不列出也不安裝 | Admin | |
-| `a_repository_dnf_may_skip_is_missed_by_the_check_and_fails_a_good_upgrade` | 設了 `skip_if_unavailable` 的套件庫抓不到：檢查沒發現，升級成功卻存成失敗 | Admin | 2、3 |
-| `a_package_file_that_cannot_be_read_fails_the_upgrade_and_changes_nothing` | 套件檔不見、套件檔被截斷，升級失敗且不變更任何套件 | Admin、Root | |
-| `dnf_killed_half_way_leaves_a_duplicate_that_is_not_seen_again` | 升級途中 dnf 被殺掉，留下新舊兩版並存，之後看不到 | Admin | 4、5 |
-| `an_upgrade_waits_for_another_dnf_to_release_the_lock` | 另一個 dnf 佔著鎖時排隊等待，之後完成 | Admin | |
+| `a_failing_post_script_is_only_a_line_in_the_output` | A `%post` failure is still saved as success, leaving only a line in the output | Admin | 1 |
+| `a_failing_pre_script_fails_the_upgrade_and_the_package_is_offered_again` | `%pre` fails: the transaction is half done, and the failed package is still listed as an available update on the next check | Admin, Root | |
+| `one_package_that_cannot_be_installed_blocks_every_upgrade` | One package has unmet dependencies, so none of the upgrade is done | Admin | |
+| `a_broken_repository_stops_before_anything_is_listed_or_installed` | Repository metadata cannot be fetched; nothing is listed or installed | Admin | |
+| `a_repository_dnf_may_skip_is_missed_by_the_check_and_fails_a_good_upgrade` | A repository with `skip_if_unavailable` set cannot be fetched: the check does not notice, and a successful upgrade is saved as failed | Admin | 2, 3 |
+| `a_package_file_that_cannot_be_read_fails_the_upgrade_and_changes_nothing` | A package file is missing or truncated; the upgrade fails and no package is changed | Admin, Root | |
+| `dnf_killed_half_way_leaves_a_duplicate_that_is_not_seen_again` | dnf is killed during the upgrade, leaving old and new versions side by side, which is not seen afterwards | Admin | 4, 5 |
+| `an_upgrade_waits_for_another_dnf_to_release_the_lock` | While another dnf holds the lock, the upgrade queues and waits, then completes | Admin | |
 
-### `output.rs`：不能直接相信的輸出
+### `output.rs`: output that cannot be trusted as-is
 
-| 測試 | 情境與驗證 | 帳號 | GAP |
+| Test | Scenario and verification | Account | GAP |
 | --- | --- | --- | --- |
-| `garbage_from_a_package_script_is_cleaned_and_does_not_fail_the_upgrade` | 控制字元、非 UTF-8、沒有結尾的跳脫序列等不正常的輸出 | Admin、Root | 6 |
-| `a_script_line_that_looks_like_a_dnf_error_fails_an_upgrade_that_worked` | 套件腳本印出 `Error:` 開頭的一行，成功的升級被存成失敗 | Root | 3 |
-| `root_ignores_a_package_script_that_prints_the_sudo_prompt_marker` | root：輸出出現 sudo 提示標記，不送密碼 | Root | |
-| `the_marker_after_sudo_took_the_password_reads_as_a_wrong_password` | 要密碼的 sudo：升級途中出現標記，被當成密碼錯誤並斷線 | Admin | 7 |
-| `with_passwordless_sudo_the_marker_is_answered_but_no_script_can_read_it` | 免密碼 sudo：MISF 回應了標記，但 rpm 不給腳本標準輸入，密碼到不了腳本 | Deploy | |
+| `garbage_from_a_package_script_is_cleaned_and_does_not_fail_the_upgrade` | Abnormal output such as control characters, non-UTF-8 and unterminated escape sequences | Admin, Root | 6 |
+| `a_script_line_that_looks_like_a_dnf_error_fails_an_upgrade_that_worked` | A package script prints a line starting with `Error:`, and a successful upgrade is saved as failed | Root | 3 |
+| `root_ignores_a_package_script_that_prints_the_sudo_prompt_marker` | root: the sudo prompt marker appears in the output, and no password is sent | Root | |
+| `the_marker_after_sudo_took_the_password_reads_as_a_wrong_password` | sudo with a password: the marker appears during the upgrade, is treated as a wrong password, and the connection is closed | Admin | 7 |
+| `with_passwordless_sudo_the_marker_is_answered_but_no_script_can_read_it` | Passwordless sudo: MISF answers the marker, but rpm gives scripts no standard input, so the password cannot reach the script | Deploy | |
 
-### `prompts.rs`：套件腳本要人回答
+### `prompts.rs`: package scripts that want an answer
 
-| 測試 | 情境與驗證 | 帳號 | GAP |
+| Test | Scenario and verification | Account | GAP |
 | --- | --- | --- | --- |
-| `a_dialog_cannot_open_on_the_dumb_terminal_and_the_upgrade_goes_on` | `whiptail` 在 `TERM=dumb` 下開不起來，升級繼續（`%post` 失敗只留一行） | Admin、Root | 1 |
-| `a_question_on_the_scripts_input_gets_end_of_input_at_once` | 腳本從標準輸入 `read`，立刻讀到結尾，不會卡住 | Admin、Root | |
-| `a_dialog_drawn_on_the_terminal_keeps_the_upgrade_waiting` | 腳本在 `/dev/tty` 畫出對話框，升級一直等待 | Admin、Root | 8 |
-| `a_question_asked_on_the_terminal_keeps_the_upgrade_waiting` | 腳本在 `/dev/tty` 等回答，升級一直等待 | Admin、Root | 8 |
+| `a_dialog_cannot_open_on_the_dumb_terminal_and_the_upgrade_goes_on` | `whiptail` cannot open under `TERM=dumb`, and the upgrade continues (the `%post` failure leaves only a line) | Admin, Root | 1 |
+| `a_question_on_the_scripts_input_gets_end_of_input_at_once` | A script that runs `read` on standard input gets end of input at once and does not hang | Admin, Root | |
+| `a_dialog_drawn_on_the_terminal_keeps_the_upgrade_waiting` | A script draws a dialog on `/dev/tty`, and the upgrade keeps waiting | Admin, Root | 8 |
+| `a_question_asked_on_the_terminal_keeps_the_upgrade_waiting` | A script waits for an answer on `/dev/tty`, and the upgrade keeps waiting | Admin, Root | 8 |
 
-### `connection.rs`：升級途中斷線
+### `connection.rs`: connection lost during an upgrade
 
-| 測試 | 情境與驗證 | 帳號 | GAP |
+| Test | Scenario and verification | Account | GAP |
 | --- | --- | --- | --- |
-| `a_cut_connection_fails_the_run_while_root_s_dnf_finishes_the_upgrade` | root 升級途中斷線：MISF 存成失敗，遠端的 dnf 做完 | Root | 9 |
-| `a_cut_connection_under_sudo_with_a_pty_cuts_the_running_script_short` | 經 sudo 且有 PTY 時斷線：執行中的腳本被結束，套件仍算已安裝 | Admin | 10 |
-| `a_silently_dead_link_is_given_up_on_after_minutes_of_keepalives`（慢，約 4 分鐘） | 網路無聲中斷，約 210 秒後才放棄；要設 `MISF_SSHTEST_SLOW=1` | Root | 9 |
+| `a_cut_connection_fails_the_run_while_root_s_dnf_finishes_the_upgrade` | The connection drops during a root upgrade: MISF saves a failure, while dnf on the remote side finishes | Root | 9 |
+| `a_cut_connection_under_sudo_with_a_pty_cuts_the_running_script_short` | The connection drops under sudo with a PTY: the running script is ended, and the package still counts as installed | Admin | 10 |
+| `a_silently_dead_link_is_given_up_on_after_minutes_of_keepalives` (slow, about 4 minutes) | The network drops silently, and the run gives up only after about 210 seconds; requires `MISF_SSHTEST_SLOW=1` | Root | 9 |
